@@ -5,18 +5,19 @@
   <div class="dh-title">
     <div class="df-crumb">Финансы</div>
     <h1>{% block h1 %}Финансовый план{% endblock %}</h1>
-    <div class="sub">{% block sub %}План и факт по объектам, как в таблице: нажмите на ячейку и пишите{% endblock %}</div>
+    <div class="sub">{% block sub %}Поступления и расходы записываются операциями — план / факт и сводная считаются из них сами{% endblock %}</div>
   </div>
   <div class="dh-tools">
     <button type="button" class="btn btn-ghost" data-fin-export title="Скачать файл по шаблону «Фин план до 2026 года»">{% icon 'download' 18 %}<span>Скачать Excel</span></button>
-    <button type="button" class="btn btn-primary" data-fin-quick>{% icon 'plus' 18 %}<span>Доход / Расход</span></button>
+    <button type="button" class="btn fg-in" data-fin-quick data-section="income">{% icon 'plus' 18 %}<span>Поступление</span></button>
+    <button type="button" class="btn btn-primary" data-fin-quick data-section="labor">{% icon 'plus' 18 %}<span>Расход</span></button>
   </div>
 </div>
 <nav class="df-tabs fg-tabs" aria-label="Финплан">
   <a href="{% url 'finance_home' %}" class="{% if tab == 'home' %}active{% endif %}">{% icon 'table' 16 %}Сводная</a>
+  <a href="{% url 'finance_ops' %}" class="{% if tab == 'ops' %}active{% endif %}">{% icon 'wallet' 16 %}Операции</a>
   {% for o in fin_objects %}<a href="{% url 'finance_object' o.pk %}" class="{% if obj.pk == o.pk %}active{% endif %}">{{ o.name }}</a>{% endfor %}
   <a href="{% url 'finance_debts' %}" class="fg-tab-sep {% if tab == 'debts' %}active{% endif %}">Долги компании</a>
-  <a href="{% url 'finance_list' %}" class="{% if tab == 'cash' %}active{% endif %}">Движение денег</a>
 </nav>
 {% block tab %}{% endblock %}
 {% endblock %}

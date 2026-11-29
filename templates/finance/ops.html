@@ -1,0 +1,5 @@
+{% extends "finance/_base.html" %}
+{% block ptitle %}Операции{% endblock %}
+{% block h1 %}Журнал операций{% endblock %}
+{% block sub %}Все поступления и расходы по объектам и оплаты долгов: дата, объект, категория, сумма, кто записал{% endblock %}
+{% block tab %}{% include "finance/_app.html" with view="ops" %}{% endblock %}

@@ -13,7 +13,7 @@
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
 
-  var cfg = app.dataset, LOCAL = cfg.mode === 'local', KEY = 'pb:fin:v2';
+  var cfg = app.dataset, LOCAL = cfg.mode === 'local', KEY = 'pb:fin:v3', OLD_KEY = 'pb:fin:v2';
   var seed = JSON.parse($('#finState').textContent);
   var SEC = {income: 'Поступления', labor: 'Оплата работ', material: 'Материальные расходы', overhead: 'Накладные расходы', debt: 'Общий долг компании'};
   var SHORT = {income: 'Поступление', labor: 'Оплата работ', material: 'Материалы', overhead: 'Накладные', debt: 'Долг компании'};
@@ -26,7 +26,16 @@
     if (LOCAL) {
       try {
         var x = JSON.parse(localStorage.getItem(KEY) || 'null');
-        if (x && x.lines) { s.lines = x.lines; s.contracts = x.contracts || []; s.acts = x.acts || []; s.saved = x.saved; }
+        if (!x) {  // правки, сделанные до журнала операций: факт строки становится операцией
+          var old = JSON.parse(localStorage.getItem(OLD_KEY) || 'null');
+          if (old && old.lines) {
+            var id = -100000;
+            old.ops = [];
+            old.lines.forEach(function (l) { if (num(l.fact) > 0) old.ops.push({id: id--, line: l.id, date: l.fdate || today(), amount: num(l.fact), note: 'Перенесено из таблицы', by: ''}); });
+            x = old;
+          }
+        }
+        if (x && x.lines) { s.lines = x.lines; s.contracts = x.contracts || []; s.acts = x.acts || []; s.ops = x.ops || []; s.saved = x.saved; }
       } catch (e) { /* хранилище недоступно — работаем с данными страницы */ }
     }
     return s;
@@ -104,12 +113,13 @@
 
   /* ---------- сохранение ---------- */
   var queue = Promise.resolve(), pending = 0, tmpId = -1;
-  S.lines.concat(S.contracts, S.acts).forEach(function (r) { if (r.id <= tmpId) tmpId = r.id - 1; });
+  S.ops = S.ops || [];
+  S.lines.concat(S.contracts, S.acts, S.ops).forEach(function (r) { if (r.id <= tmpId) tmpId = r.id - 1; });
   function status(state, text) {
     $$('[data-fin-status]').forEach(function (el) { el.dataset.state = state; el.textContent = text; });
   }
   function persistLocal() {
-    try { localStorage.setItem(KEY, JSON.stringify({lines: S.lines, contracts: S.contracts, acts: S.acts, saved: Date.now()})); status('ok', 'Сохранено'); }
+    try { localStorage.setItem(KEY, JSON.stringify({lines: S.lines, contracts: S.contracts, acts: S.acts, ops: S.ops, saved: Date.now()})); status('ok', 'Сохранено'); }
     catch (e) { status('err', 'Не удалось сохранить в браузере'); }
   }
   function send(kind, row, op, data) {
@@ -126,12 +136,38 @@
           if (res.row && row.id <= 0) {  // новая строка получила номер в базе
             var old = row.id; row.id = res.row.id;
             $$('[data-rk="' + kind + ':' + old + '"]').forEach(function (el) { el.dataset.rk = kind + ':' + row.id; });
+            if (kind === 'line') S.ops.forEach(function (o) { if (o.line === old) o.line = row.id; });
+            if (kind === 'op') row.by = res.row.by;
           }
         });
     }).then(function () { if (--pending === 0) status('ok', 'Сохранено'); })
       .catch(function (e) { pending = Math.max(pending - 1, 0); status('err', e.message); toast(e.message, 'bad'); });
   }
-  function listOf(kind) { return kind === 'line' ? S.lines : kind === 'contract' ? S.contracts : S.acts; }
+  function listOf(kind) { return kind === 'line' ? S.lines : kind === 'contract' ? S.contracts : kind === 'op' ? S.ops : S.acts; }
+  function lineById(id) { return S.lines.filter(function (l) { return l.id === id; })[0]; }
+  function opsOf(l) { return S.ops.filter(function (o) { return o.line === l.id; }).sort(function (a, b) { return (b.date || '').localeCompare(a.date || '') || seq(b) - seq(a); }); }
+  function seq(o) { return o.id < 0 ? 1e12 - o.id : o.id; }  // новые (ещё без номера в базе) — сверху
+  // Факт строки = сумма её операций, дата факта = последняя операция (как на сервере)
+  function syncLine(l) {
+    var os = opsOf(l);
+    l.fact = os.reduce(function (t, o) { return t + num(o.amount); }, 0);
+    l.fdate = os.length ? os[0].date : '';
+  }
+  function addOp(l, amount, date, note) {
+    var before = overruns().map(function (x) { return x.key; });
+    var op = {line: l.id, date: date || today(), amount: amount, note: note || '', by: ''};
+    op.id = tmpId--; S.ops.push(op); syncLine(l);
+    send('op', op, 'save', op);
+    warnNew(before);
+    return op;
+  }
+  function changeOp(op, changes) {
+    var before = overruns().map(function (x) { return x.key; });
+    Object.keys(changes).forEach(function (k) { op[k] = changes[k]; });
+    var l = lineById(op.line); if (l) syncLine(l);
+    send('op', op, 'save', changes);
+    warnNew(before);
+  }
   function maxPos(kind) { return listOf(kind).reduce(function (m, r) { return Math.max(m, r.pos || 0); }, 0); }
   function create(kind, row) {
     row.id = tmpId--; row.pos = maxPos(kind) + 1;
@@ -149,6 +185,8 @@
   function remove(kind, row) {
     var list = listOf(kind), i = list.indexOf(row);
     if (i >= 0) list.splice(i, 1);
+    if (kind === 'line') S.ops = S.ops.filter(function (o) { return o.line !== row.id; });
+    if (kind === 'op') { var ln = lineById(row.line); if (ln) syncLine(ln); }
     send(kind, row, 'delete', {});
   }
   function warnNew(before) {
@@ -169,6 +207,11 @@
     if (type === 'money') return '<input class="fc fc-num" inputmode="decimal" autocomplete="off" value="' + esc(fmt(v)) + '"' + attrs + '>';
     return '<input class="fc" autocomplete="off" value="' + esc(v) + '"' + attrs + '>';
   }
+  function factBtn(l) {
+    var n = opsOf(l).length;
+    return '<button type="button" class="fg-fact" data-ops="' + l.id + '" title="Операции по строке: поступления / оплаты">' +
+      '<b data-factv>' + (fmt(l.fact) || '') + '</b><small data-factn>' + (n ? n + ' оп.' : '+ операция') + '</small></button>';
+  }
   function delBtn() { return '<button type="button" class="fg-del" data-del title="Удалить строку" aria-label="Удалить строку">×</button>'; }
 
   /* ---------- лист объекта / долги ---------- */
@@ -181,7 +224,7 @@
         '<td class="r" data-calc="' + s + ':plan"></td><td></td><td class="r" data-calc="' + s + ':fact"></td><td></td><td class="r" data-calc="' + s + ':left"></td><td data-calc="' + s + ':flag"></td><td></td></tr>');
       lines(oid, s).forEach(function (l, i) {
         h.push('<tr class="fg-row" data-rk="line:' + l.id + '"><td class="n">' + (i + 1) + '</td><td>' + cell('line', l, 'name', 'text') + '</td><td>' + cell('line', l, 'plan', 'money') +
-          '</td><td>' + cell('line', l, 'pdate', 'date') + '</td><td>' + cell('line', l, 'fact', 'money') + '</td><td>' + cell('line', l, 'fdate', 'date') +
+          '</td><td>' + cell('line', l, 'pdate', 'date') + '</td><td>' + factBtn(l) + '</td><td class="fg-fdate" data-fdate>' + dshow(l.fdate) +
           '</td><td class="r fg-left" data-left></td><td>' + cell('line', l, 'note', 'text') + '</td><td>' + delBtn() + '</td></tr>');
       });
       h.push('<tr class="fg-new" data-rk="line:new" data-sec="' + s + '"><td class="n">+</td><td>' + cell('line', null, 'name', 'text', ' placeholder="Новая строка…"') + '</td><td>' + cell('line', null, 'plan', 'money') +
@@ -235,18 +278,66 @@
     return '<section class="card fg-alerts" data-alerts' + (oid != null ? ' data-obj="' + oid + '"' : '') + ' hidden><header><h3>Уведомления</h3><span class="pill" data-alerts-n></span><span class="muted">факт больше плана</span></header><ul class="att" data-alerts-list></ul></section>';
   }
 
+  var JFILTER = {obj: '', sec: ''};
+  function journalHTML(oid, compact) {
+    var h = ['<section class="card flat fg-card fg-journal"><header><h3>' + (oid != null ? 'Операции по объекту' : 'Журнал операций') + '</h3>' +
+      '<span class="muted" data-calc="j:h"></span>'];
+    if (oid == null) {
+      h.push('<span class="fg-jf"><select data-jf="obj" aria-label="Объект"><option value="">Все объекты и долги</option>' +
+        S.objects.map(function (o) { return '<option value="' + o.id + '"' + (String(JFILTER.obj) === String(o.id) ? ' selected' : '') + '>' + esc(o.name) + '</option>'; }).join('') +
+        '<option value="debt"' + (JFILTER.obj === 'debt' ? ' selected' : '') + '>Общий долг компании</option></select>' +
+        '<select data-jf="sec" aria-label="Категория"><option value="">Все категории</option>' +
+        ['income', 'labor', 'material', 'overhead', 'debt'].map(function (k) { return '<option value="' + k + '"' + (JFILTER.sec === k ? ' selected' : '') + '>' + SEC[k] + '</option>'; }).join('') + '</select></span>');
+    }
+    h.push('<span class="fg-jbtns"><button type="button" class="btn btn-sm fg-in" data-fin-quick data-section="income"' + (oid != null ? ' data-object="' + oid + '"' : '') + '>+ Поступление</button>' +
+      '<button type="button" class="btn btn-sm btn-ghost" data-fin-quick data-section="labor"' + (oid != null ? ' data-object="' + oid + '"' : '') + '>+ Расход</button></span></header>');
+    h.push('<div class="fg-wrap"><table class="fg fg-small fg-jt"><colgroup><col class="c-d"><col class="c-obj"><col class="c-sec"><col class="c-name"><col class="c-m"><col class="c-note"><col class="c-x"></colgroup>' +
+      '<thead><tr><th>Дата</th><th>Объект</th><th>Категория</th><th>От кого / кому</th><th>Сумма</th><th>Примечание</th><th></th></tr></thead><tbody data-jbody></tbody></table></div>' +
+      '<div class="fg-jmore" data-jmore hidden><button type="button" class="linkbtn" data-jmore-btn>Показать ещё</button></div></section>');
+    return h.join('');
+  }
+  var JLIMIT = 60;
+  function journalRows(oid) {
+    return S.ops.map(function (o) { return {o: o, l: lineById(o.line)}; }).filter(function (x) {
+      if (!x.l) return false;
+      if (oid != null) return x.l.object === oid && x.l.section !== 'debt';
+      if (JFILTER.obj === 'debt' && x.l.section !== 'debt') return false;
+      if (JFILTER.obj && JFILTER.obj !== 'debt' && (x.l.object !== +JFILTER.obj || x.l.section === 'debt')) return false;
+      if (JFILTER.sec && x.l.section !== JFILTER.sec) return false;
+      return true;
+    }).sort(function (a, b) { return (b.o.date || '').localeCompare(a.o.date || '') || seq(b.o) - seq(a.o); });
+  }
+  function fillJournal() {
+    var body = $('[data-jbody]'); if (!body) return;
+    var view = $('[data-fin-view]'), oid = view.dataset.object ? +view.dataset.object : null, rows = journalRows(oid);
+    var inc = 0, out = 0;
+    rows.forEach(function (x) { if (x.l.section === 'income') inc += num(x.o.amount); else out += num(x.o.amount); });
+    setCalc('j:h', rows.length + ' операц.' + ' · поступления ' + money(inc) + ' · расходы ' + money(out));
+    body.innerHTML = rows.length ? rows.slice(0, JLIMIT).map(function (x) {
+      var o = x.o, l = x.l, isIn = l.section === 'income';
+      return '<tr class="fg-row' + (isIn ? ' in' : '') + '" data-rk="op:' + o.id + '"><td>' + cell('op', o, 'date', 'date') + '</td>' +
+        '<td class="fg-tx">' + (l.section === 'debt' ? 'Долг компании' : esc(objName(l.object))) + '</td>' +
+        '<td class="fg-tx"><span class="fg-chip s-' + l.section + '">' + SHORT[l.section] + '</span></td>' +
+        '<td class="fg-tx"><button type="button" class="linkbtn" data-ops="' + l.id + '">' + esc(l.name || SHORT[l.section]) + '</button></td>' +
+        '<td>' + cell('op', o, 'amount', 'money', ' data-sign="' + (isIn ? '+' : '−') + '"') + '</td>' +
+        '<td>' + cell('op', o, 'note', 'text', ' placeholder="примечание"' + (o.by ? ' title="Записал: ' + esc(o.by) + '"' : '')) + '</td><td>' + delBtn() + '</td></tr>';
+    }).join('') : '<tr><td colspan="7" class="fg-empty">Операций пока нет. Нажмите «+ Поступление» или «+ Расход».</td></tr>';
+    var more = $('[data-jmore]'); if (more) more.hidden = rows.length <= JLIMIT;
+  }
+
   function viewObject(box, oid) {
     box.innerHTML = '<div class="kgrid fg-kpis">' +
       kpi('Поступления', '', '', 'ok', 'k:inc') + kpi('Расходы', '', '', '', 'k:exp') + kpi('Остаток', '', '', '', 'k:bal') + kpi('Выполнено по АВР', '', '', '', 'k:due') + '</div>' +
       alertsHTML(oid) +
-      '<section class="card flat fg-card"><header><h3>План / факт</h3><span class="muted">нажмите на ячейку и пишите · Enter — вниз · строка «Новая строка…» — новая запись</span><span class="muted fg-legend"><i></i>без плана <i class="r"></i>факт больше плана</span></header>' + sheetHTML(oid, false) + '</section>' +
+      journalHTML(oid) +
+      '<section class="card flat fg-card"><header><h3>План / факт</h3><span class="muted">план пишется в ячейках · факт считается из операций — нажмите на сумму факта, чтобы добавить или посмотреть операции</span><span class="muted fg-legend"><i></i>без плана <i class="r"></i>факт больше плана</span></header>' + sheetHTML(oid, false) + '</section>' +
       '<div class="row2 fg-row2"><section class="card flat fg-card"><header><h3>Договоры и доп. договоры</h3><span class="muted" data-calc="contracts:h"></span></header>' + contractsHTML(oid) + '</section>' +
       '<section class="card flat fg-card"><header><h3>АВР — выполненные работы</h3><span class="muted" data-calc="acts:h"></span></header>' + actsHTML(oid) + '</section></div>';
   }
 
   function viewDebts(box) {
     box.innerHTML = '<div class="kgrid fg-kpis">' + kpi('Всего долг', '', '', '', 'k:dplan') + kpi('Оплачено', '', '', 'ok', 'k:dfact') + kpi('Остаток долга', '', '', 'bad', 'k:dleft') + kpi('Кредиторов', '', 'в реестре', '', 'k:dn') + '</div>' +
-      alertsHTML(-1) + '<section class="card flat fg-card"><header><h3>Реестр кредиторов</h3><span class="muted">долги не распределяются по объектам · остаток считается сам</span></header>' + sheetHTML(null, true) + '</section>';
+      alertsHTML(-1) + '<section class="card flat fg-card"><header><h3>Реестр кредиторов</h3><span class="muted">сумма долга пишется в ячейке · оплаты — операциями: нажмите на «Факт оплаты»</span></header>' + sheetHTML(null, true) + '</section>';
   }
 
   function viewSummary(box) {
@@ -278,6 +369,13 @@
     box.innerHTML = h.join('');
   }
 
+  function viewOps(box) {
+    var t = total(), incF = t.income.fact, outF = t.exp.fact + t.debt.fact;
+    box.innerHTML = '<div class="kgrid fg-kpis">' + kpi('Поступления', short(incF), 'всего получено', 'ok') + kpi('Расходы', short(t.exp.fact), 'по объектам', '') +
+      kpi('Оплачено долгов', short(t.debt.fact), 'общий долг компании', '') + kpi('Остаток денег', short(incF - outF), 'поступления − все оплаты', incF - outF < 0 ? 'bad' : 'ok') + '</div>' +
+      journalHTML(null);
+  }
+
   /* ---------- пересчёт без перерисовки (фокус в ячейке не теряется) ---------- */
   function setCalc(key, text, cls) {
     $$('[data-calc="' + key + '"]').forEach(function (el) { el.textContent = text; if (cls !== undefined) el.className = el.className.replace(/\b(neg|over|okc|muted-c)\b/g, '').trim() + (cls ? ' ' + cls : ''); });
@@ -298,6 +396,8 @@
           var tr = $('[data-rk="line:' + l.id + '"]'); if (!tr) return;
           var left;
           if (s === 'income') { run += num(l.plan) - num(l.fact); left = run; } else left = num(l.plan) - num(l.fact);
+          var fv = $('[data-factv]', tr); if (fv) { fv.textContent = fmt(l.fact); $('[data-factn]', tr).textContent = opsOf(l).length ? opsOf(l).length + ' оп.' : '+ операция'; }
+          var fd = $('[data-fdate]', tr); if (fd) fd.textContent = dshow(l.fdate);
           var cellL = $('[data-left]', tr); cellL.textContent = (num(l.plan) || num(l.fact)) ? fmt(left, true) : '';
           cellL.className = 'r fg-left' + (left < 0 ? ' neg' : '');
           var lover = s !== 'income' && num(l.plan) > 0 && num(l.fact) > num(l.plan);
@@ -363,8 +463,9 @@
   function render(focus) {
     var view = $('[data-fin-view]'); if (!view) return;
     var v = view.dataset.finView, oid = view.dataset.object ? +view.dataset.object : null;
-    if (v === 'object') viewObject(view, oid); else if (v === 'debts') viewDebts(view); else viewSummary(view);
+    if (v === 'object') viewObject(view, oid); else if (v === 'debts') viewDebts(view); else if (v === 'ops') viewOps(view); else viewSummary(view);
     recalc();
+    fillJournal();
     if (focus) {
       var el = $('[data-rk="' + focus.rk + '"] [data-f="' + focus.f + '"]', view);
       if (el) { el.focus(); if (el.select && el.type !== 'date') el.select(); }
@@ -384,9 +485,11 @@
     if (el.dataset.t === 'money') el.value = fmt(val);
     if (r.row) {
       if (String(r.row[f] == null ? '' : r.row[f]) === String(val)) return;
-      var ch = {}; ch[f] = val; update(r.kind, r.row, ch);
+      if (r.kind === 'op' && f === 'amount' && !(val > 0)) { el.value = fmt(r.row.amount); toast('Сумма операции должна быть больше нуля', 'bad'); return; }
+      var ch = {}; ch[f] = val;
+      if (r.kind === 'op') changeOp(r.row, ch); else update(r.kind, r.row, ch);
       if (f === 'kind') tr.classList.toggle('extra', val === 'extra');
-      recalc(); return;
+      recalc(); if (r.kind === 'op') fillJournal(); return;
     }
     if (val === '' || val === 0 || (f === 'kind')) return;  // пустая новая строка
     var oid = view.dataset.object ? +view.dataset.object : null, row;
@@ -394,9 +497,9 @@
     else if (r.kind === 'contract') row = {object: oid, kind: ($('[data-f="kind"]', tr) || {}).value || 'main', number: '', date: '', subject: '', amount: 0, note: ''};
     else row = {object: oid, work: '', amount: 0, date: '', note: ''};
     row[f] = val;
-    if (r.kind === 'line' && f === 'fact' && !row.fdate) row.fdate = today();
     var before = overruns().map(function (x) { return x.key; });
-    create(r.kind, row);
+    if (r.kind === 'line' && f === 'fact') { row.fact = 0; create('line', row); addOp(row, val, today(), ''); }
+    else create(r.kind, row);
     warnNew(before);
     var cols = $$('[data-f]', tr).map(function (x) { return x.dataset.f; }), next = cols[cols.indexOf(f) + 1] || f;
     render({rk: r.kind + ':' + row.id, f: next});
@@ -423,7 +526,7 @@
       $$('.fg-del.sure').forEach(function (x) { x.classList.remove('sure'); x.textContent = '×'; });
       b.classList.add('sure'); b.textContent = 'Удалить?'; return;
     }
-    var r = rowOf(b.closest('tr')); if (r.row) { remove(r.kind, r.row); render(); toast('Строка удалена'); }
+    var r = rowOf(b.closest('tr')); if (r.row) { remove(r.kind, r.row); render(); toast(r.kind === 'op' ? 'Операция удалена' : 'Строка удалена'); }
   });
 
   /* ---------- «Доход / Расход» ---------- */
@@ -464,27 +567,72 @@
       e.preventDefault(); e.stopImmediatePropagation();
       var amount = num(q.amount.value), s = qSec(), debt = s === 'debt', oid = debt ? null : +objSel.value, name = q.name.value.trim();
       if (!(amount > 0)) { $('[data-q-hint]', dlg).innerHTML = '<span class="bad">Укажите сумму</span>'; q.amount.focus(); return; }
-      var before = overruns().map(function (x) { return x.key; });
-      var match = name && lines(oid, s).filter(function (l) { return l.name.trim().toLowerCase() === name.toLowerCase(); })[0];
-      if (match) {
-        var ch = {fact: num(match.fact) + amount, fdate: q.date.value || today()};
-        if (q.note.value.trim()) ch.note = q.note.value.trim();
-        Object.keys(ch).forEach(function (k) { match[k] = ch[k]; });
-        send('line', match, 'save', ch);
-      } else {
-        create('line', {object: oid, section: s, name: name, plan: 0, pdate: '', fact: amount, fdate: q.date.value || today(), note: q.note.value.trim()});
-      }
+      var match = name && lines(oid, s).filter(function (l) { return (l.name || '').trim().toLowerCase() === name.toLowerCase(); })[0];
+      if (!name && s === 'income') match = lines(oid, 'income')[0];  // поступление без названия — от заказчика
+      if (!match && !name && s !== 'income') { $('[data-q-hint]', dlg).innerHTML = '<span class="bad">Напишите, кому или за что</span>'; q.name.focus(); return; }
+      if (!match) match = create('line', {object: oid, section: s, name: name || 'Поступление от заказчика', plan: 0, pdate: '', fact: 0, fdate: '', note: ''});
+      addOp(match, amount, q.date.value || today(), q.note.value.trim());
       try { localStorage.setItem('pb:fin:lastobj', objSel.value); } catch (x) { /* не важно */ }
       dlg.close();
       render();
       toast('Записано: ' + (debt ? 'Долг компании' : objName(oid)) + ' · ' + SHORT[s] + (name ? ' · ' + name : '') + ' — ' + money(amount));
-      warnNew(before);
     }, true);
     document.addEventListener('click', function (e) {
       var b = e.target.closest && e.target.closest('[data-fin-quick]'); if (!b) return;
       e.preventDefault(); openQuick({object: b.dataset.object, section: b.dataset.section});
     });
   }
+
+  /* ---------- операции одной строки ---------- */
+  var od = $('#finOps'), odLine = null;
+  function odFill() {
+    if (!odLine) return;
+    var l = odLine, isIn = l.section === 'income', os = opsOf(l);
+    $('[data-od-title]', od).textContent = l.name || SHORT[l.section];
+    $('[data-od-sub]', od).textContent = (l.section === 'debt' ? 'Долг компании' : objName(l.object)) + ' · ' + SEC[l.section];
+    $('[data-od-sum]', od).innerHTML = (isIn ? 'Получено ' : 'Оплачено ') + '<b>' + money(l.fact) + '</b>' + (num(l.plan) ? ' из плана ' + money(l.plan) + ' · остаток <b class="' + (num(l.plan) - num(l.fact) < 0 ? 'bad' : '') + '">' + money(num(l.plan) - num(l.fact)) + '</b>' : ' · плана нет');
+    $('[data-od-list]', od).innerHTML = os.length ? os.map(function (o) {
+      return '<li data-op="' + o.id + '"><span class="d">' + dshow(o.date) + '</span><span class="a ' + (isIn ? 'ok' : '') + '">' + (isIn ? '+' : '−') + money(o.amount) + '</span>' +
+        '<span class="t">' + esc(o.note) + (o.by ? '<small>' + esc(o.by) + '</small>' : '') + '</span><button type="button" class="fg-del" data-od-del title="Удалить операцию" aria-label="Удалить операцию">×</button></li>';
+    }).join('') : '<li class="none">Операций пока нет</li>';
+    $('[data-od-add]', od).textContent = isIn ? 'Добавить поступление' : 'Добавить оплату';
+  }
+  function odOpen(l) {
+    odLine = l; var f = $('form', od); f.reset(); f.elements.date.value = today();
+    odFill();
+    if (od.showModal) od.showModal(); else od.setAttribute('open', '');
+    setTimeout(function () { f.elements.amount.focus(); }, 40);
+  }
+  if (od) {
+    var odf = $('form', od);
+    odf.elements.amount.addEventListener('blur', function () { if (odf.elements.amount.value.trim()) odf.elements.amount.value = fmt(num(odf.elements.amount.value)); });
+    odf.addEventListener('submit', function (e) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      var a = num(odf.elements.amount.value);
+      if (!(a > 0)) { odf.elements.amount.focus(); return; }
+      addOp(odLine, a, odf.elements.date.value || today(), odf.elements.note.value.trim());
+      odf.elements.amount.value = ''; odf.elements.note.value = '';
+      odFill(); recalc(); fillJournal();
+      toast('Записано: ' + (odLine.name || SHORT[odLine.section]) + ' — ' + money(a));
+    }, true);
+    od.addEventListener('click', function (e) {
+      if (e.target === od || (e.target.closest && e.target.closest('[data-close]'))) { od.close(); return; }
+      var b = e.target.closest && e.target.closest('[data-od-del]'); if (!b) return;
+      if (!b.classList.contains('sure')) { b.classList.add('sure'); b.textContent = 'Удалить?'; return; }
+      var id = +b.closest('li').dataset.op, op = S.ops.filter(function (o) { return o.id === id; })[0];
+      if (op) { remove('op', op); odFill(); recalc(); fillJournal(); toast('Операция удалена'); }
+    });
+    od.addEventListener('close', function () { render(); });
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-ops]'); if (!b || !od) return;
+    var l = lineById(+b.dataset.ops); if (l) odOpen(l);
+  });
+  app.addEventListener('change', function (e) {
+    var f = e.target.dataset && e.target.dataset.jf; if (!f) return;
+    JFILTER[f] = e.target.value; JLIMIT = 60; fillJournal();
+  });
+  app.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-jmore-btn]')) { JLIMIT += 100; fillJournal(); } });
 
   /* ---------- вернуть данные из таблицы (только для сайта по ссылке) ---------- */
   $$('[data-fin-reset]').forEach(function (b) {
