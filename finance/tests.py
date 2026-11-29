@@ -11,7 +11,7 @@ from core.models import AuditLog
 from objects.models import ConstructionObject
 
 from . import services, state
-from .models import ObjectContract, PlanLine, WorkAct
+from .models import ObjectContract, Operation, PlanLine, WorkAct
 
 S = PlanLine.Section
 
@@ -42,12 +42,13 @@ class FinPlanTests(TestCase):
     def test_pages_render_with_table_data(self):
         for url in (reverse("finance_home"), reverse("finance_object", args=[self.a.pk]),
                     reverse("finance_object", args=[self.b.pk]), reverse("finance_debts"), reverse("finance_list"),
+                    reverse("finance_ops"),
                     reverse("object_tab", args=[self.a.pk, "money"])):
             r = self.client.get(url)
             self.assertEqual(r.status_code, 200, url)
             self.assertContains(r, 'id="finState"')
             self.assertContains(r, "fingrid.js")
-            self.assertContains(r, "Доход / Расход")
+            self.assertContains(r, "Поступление")
         home = self.client.get(reverse("finance_home")).content.decode()
         self.assertNotIn("+ Объект", home)
         self.assertNotIn("Демо", home)
@@ -59,14 +60,35 @@ class FinPlanTests(TestCase):
         line = next(x for x in s["lines"] if x["id"] == self.inc.pk)
         self.assertEqual((line["plan"], line["fact"], line["object"]), (35000000, 10000000, self.a.pk))
 
-    def test_edit_cell_saves(self):
-        code, res = self.api(kind="line", op="save", id=self.brig.pk, data={"fact": "500 000", "note": "Аванс"})
+    def test_edit_plan_cell_saves_fact_only_from_operations(self):
+        code, res = self.api(kind="line", op="save", id=self.brig.pk, data={"plan": "1 600 000", "note": "Аванс",
+                                                                             "fact": "999"})
         self.assertEqual(code, 200)
         self.brig.refresh_from_db()
-        self.assertEqual((self.brig.fact_amount, self.brig.note), (D("500000"), "Аванс"))
-        self.assertEqual(self.brig.fact_date, date.today())  # факт без даты — сегодня
-        self.assertEqual(res["row"]["fact"], 500000)
+        self.assertEqual((self.brig.plan_amount, self.brig.note), (D("1600000"), "Аванс"))
+        self.assertEqual(self.brig.fact_amount, 0)  # факт руками не пишется — только операциями
         self.assertTrue(AuditLog.objects.filter(object_id=str(self.brig.pk)).exists())
+
+    def test_operations_make_fact(self):
+        code, res = self.api(kind="op", op="save", data={"line": self.brig.pk, "amount": "500 000",
+                                                          "date": "2026-11-20", "note": "аванс"})
+        self.assertEqual(code, 200)
+        self.assertEqual(res["line"]["fact"], 500000)
+        op_id = res["row"]["id"]
+        self.assertEqual(Operation.objects.get(pk=op_id).created_by, self.user)
+        self.api(kind="op", op="save", data={"line": self.brig.pk, "amount": 300000, "date": "2026-11-25"})
+        self.brig.refresh_from_db()
+        self.assertEqual((self.brig.fact_amount, self.brig.fact_date), (D("800000"), date(2026, 11, 25)))
+        self.api(kind="op", op="save", id=op_id, data={"amount": "400000"})
+        self.brig.refresh_from_db()
+        self.assertEqual(self.brig.fact_amount, D("700000"))
+        code, res = self.api(kind="op", op="delete", id=op_id)
+        self.assertEqual(res["line"]["fact"], 300000)
+        code, _ = self.api(kind="op", op="save", data={"line": self.brig.pk, "amount": 0})
+        self.assertEqual(code, 400)
+        code, _ = self.api(kind="op", op="save", data={"amount": 100})
+        self.assertEqual(code, 400)
+        self.assertEqual(self.client.get(reverse("finance_ops")).status_code, 200)
 
     def test_new_line_and_delete(self):
         code, res = self.api(kind="line", op="save", id=-1, data={"object": self.b.pk, "section": "material",
@@ -127,3 +149,5 @@ class SeedTests(TestCase):
         self.assertEqual(PlanLine.objects.filter(section=S.DEBT).count(), 18)
         self.assertEqual(WorkAct.objects.count(), 18)
         self.assertEqual(WorkAct.objects.filter(construction_object__isnull=True).count(), 1)  # «Арт кладка»
+        # факт из таблицы — операции журнала
+        self.assertEqual(sum(o.amount for o in Operation.objects.filter(line__in=inc)), D("6018000"))

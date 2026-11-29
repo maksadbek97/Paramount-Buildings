@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 
@@ -195,3 +196,41 @@ class WorkAct(models.Model):
 
     def __str__(self):
         return f"АВР {self.work} {self.amount}"
+
+
+class Operation(models.Model):
+    """Операция: поступление денег или оплата (расход) по строке финплана.
+
+    Факт строки = сумма её операций, дата факта = дата последней операции. Таблица план / факт
+    считается из журнала операций, а не вписывается руками.
+    """
+
+    line = models.ForeignKey(PlanLine, verbose_name="Строка финплана", on_delete=models.CASCADE,
+                             related_name="operations")
+    date = models.DateField("Дата")
+    amount = models.DecimalField("Сумма, ₸", max_digits=16, decimal_places=2)
+    note = models.CharField("Примечание", max_length=300, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Кто записал", null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    created_at = models.DateTimeField("Записано", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Операция"
+        verbose_name_plural = "Операции: поступления и расходы"
+        ordering = ["-date", "-id"]
+
+    def __str__(self):
+        return f"{self.date:%d.%m.%Y} {self.line}: {self.amount}"
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        if self.amount is not None and self.amount <= 0:
+            raise ValidationError({"amount": "Сумма должна быть больше нуля."})
+
+
+def recalc_fact(line):
+    """Факт строки из её операций."""
+    from django.db.models import Max, Sum
+    agg = line.operations.aggregate(s=Sum("amount"), d=Max("date"))
+    PlanLine.objects.filter(pk=line.pk).update(fact_amount=agg["s"] or 0, fact_date=agg["d"])
+    line.fact_amount, line.fact_date = agg["s"] or 0, agg["d"]

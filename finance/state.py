@@ -7,7 +7,7 @@ from django.urls import reverse
 from objects.models import ConstructionObject
 
 from . import services
-from .models import ObjectContract, PlanLine, WorkAct
+from .models import ObjectContract, Operation, PlanLine, WorkAct
 
 
 def _n(v):
@@ -35,7 +35,12 @@ def act_row(a):
             "date": _d(a.date), "note": a.note, "pos": a.position}
 
 
-ROW = {"line": line_row, "contract": contract_row, "act": act_row}
+def op_row(o):
+    return {"id": o.pk, "line": o.line_id, "date": _d(o.date), "amount": _n(o.amount), "note": o.note,
+            "by": (o.created_by.get_full_name() or o.created_by.username) if o.created_by_id else ""}
+
+
+ROW = {"line": line_row, "contract": contract_row, "act": act_row, "op": op_row}
 
 
 def objects():
@@ -52,6 +57,7 @@ def state():
         "lines": [line_row(x) for x in PlanLine.objects.all()],
         "contracts": [contract_row(x) for x in ObjectContract.objects.all()],
         "acts": [act_row(x) for x in WorkAct.objects.all()],
+        "ops": [op_row(x) for x in Operation.objects.select_related("created_by")],
         "sections": [[k, v] for k, v in PlanLine.Section.choices],
     }
 

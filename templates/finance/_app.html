@@ -28,6 +28,17 @@
     <button type="submit" class="btn btn-primary fg-submit" data-q-submit>Записать расход</button>
   </form>
 </dialog>
+<dialog class="fg-dialog fg-od" id="finOps" aria-label="Операции по строке">
+  <div class="fg-dlg-h"><div><h3 data-od-title></h3><small class="muted" data-od-sub></small></div><button type="button" class="fg-x" data-close aria-label="Закрыть">{% icon 'x' 20 %}</button></div>
+  <p class="fg-od-sum" data-od-sum></p>
+  <ul class="fg-od-list" data-od-list></ul>
+  <form method="dialog" data-local class="fg-od-add">
+    <label class="fg-f">Сумма, ₸<input name="amount" inputmode="decimal" autocomplete="off" placeholder="0"></label>
+    <label class="fg-f">Дата<input type="date" name="date"></label>
+    <label class="fg-f fg-od-note">Примечание<input name="note" autocomplete="off"></label>
+    <button type="submit" class="btn btn-primary fg-submit" data-od-add>Добавить</button>
+  </form>
+</dialog>
 <button type="button" class="fg-fab" data-fin-quick aria-label="Доход / Расход">{% icon 'plus' 26 %}</button>
 <script src="{% asset 'vendor/jszip.min.js' %}" defer></script>
 <script src="{% asset 'finance-xlsx-base.js' %}" defer></script>

@@ -18,7 +18,7 @@ from core.models import AuditLog
 from objects.models import ConstructionObject
 
 from . import state as st
-from .models import ObjectContract, PlanLine, WorkAct
+from .models import ObjectContract, Operation, PlanLine, WorkAct, recalc_fact
 
 S = PlanLine.Section
 
@@ -43,13 +43,20 @@ def debts(request):
     return render(request, "finance/debts.html", base_ctx("debts"))
 
 
+@login_required
+def operations(request):
+    """Журнал операций: все поступления и расходы по объектам и долгам компании."""
+    return render(request, "finance/ops.html", base_ctx("ops"))
+
+
 # ---------------- Сохранение правок из таблицы ----------------
 
-MODELS = {"line": PlanLine, "contract": ObjectContract, "act": WorkAct}
+MODELS = {"line": PlanLine, "contract": ObjectContract, "act": WorkAct, "op": Operation}
 TEXT = {"line": {"name": 250, "note": 300}, "contract": {"number": 60, "subject": 250, "note": 300},
-        "act": {"work": 250, "note": 300}}
-MONEY = {"line": ("plan_amount", "fact_amount"), "contract": ("amount",), "act": ("amount",)}
-DATES = {"line": ("plan_date", "fact_date"), "contract": ("date",), "act": ("date",)}
+        "act": {"work": 250, "note": 300}, "op": {"note": 300}}
+# Факт строки не вписывается руками — он считается из операций (журнал поступлений и расходов).
+MONEY = {"line": ("plan_amount",), "contract": ("amount",), "act": ("amount",), "op": ("amount",)}
+DATES = {"line": ("plan_date",), "contract": ("date",), "act": ("date",), "op": ("date",)}
 # Имена полей в таблице → поля модели
 ALIAS = {"plan": "plan_amount", "fact": "fact_amount", "pdate": "plan_date", "fdate": "fact_date", "pos": "position"}
 
@@ -97,8 +104,12 @@ def _apply(kind, obj, data):
         obj.section = data["section"]
     if kind == "contract" and "kind" in data:
         obj.kind = data["kind"] if data["kind"] in ObjectContract.Kind.values else ObjectContract.Kind.MAIN
-    if kind == "line" and obj.fact_amount and not obj.fact_date:
-        obj.fact_date = date.today()
+    if kind == "op":
+        if "line" in data:
+            obj.line = PlanLine.objects.filter(pk=data["line"]).first() if data["line"] not in (None, "") else None
+        if not obj.line_id:
+            raise ValidationError("Укажите строку финплана.")
+        obj.date = obj.date or date.today()
     if kind == "contract" and not obj.construction_object_id:
         raise ValidationError("Укажите объект.")
 
@@ -118,17 +129,30 @@ def api(request):
     if op == "delete":
         if obj:
             audit.log(request, obj, AuditLog.Action.DELETE, before=audit.snapshot(obj), reason="Удалено в «Финансах»")
+            line = obj.line if kind == "op" else None
             obj.delete()
+            if line:
+                recalc_fact(line)
+                return JsonResponse({"ok": True, "line": st.line_row(line)})
         return JsonResponse({"ok": True})
     editing = obj is not None
     obj = obj or model()
     before = audit.snapshot(obj) if editing else None
+    prev_line = obj.line if kind == "op" and editing else None
     try:
         _apply(kind, obj, body.get("data") or {})
         obj.full_clean()
     except ValidationError as e:
         msg = "; ".join(m for ms in getattr(e, "message_dict", {"": e.messages}).values() for m in ms)
         return JsonResponse({"ok": False, "error": msg}, status=400)
+    if kind == "op" and not editing:
+        obj.created_by = request.user
     obj.save()
     audit.log(request, obj, AuditLog.Action.UPDATE if editing else AuditLog.Action.CREATE, before=before)
-    return JsonResponse({"ok": True, "row": st.ROW[kind](obj)})
+    res = {"ok": True, "row": st.ROW[kind](obj)}
+    if kind == "op":
+        recalc_fact(obj.line)
+        if prev_line and prev_line.pk != obj.line_id:
+            recalc_fact(prev_line)
+        res["line"] = st.line_row(obj.line)
+    return JsonResponse(res)

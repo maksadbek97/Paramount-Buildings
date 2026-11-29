@@ -66,6 +66,45 @@ select.fc { cursor: pointer; appearance: none; background-image: linear-gradient
 .fg-del:hover { color: var(--bad); background: var(--bad-bg); }
 .fg-del.sure { background: var(--bad); color: #fff; font-size: 11px; font-weight: 700; position: relative; z-index: 2; width: auto; padding: 0 8px; white-space: nowrap; }
 
+/* Факт из операций */
+.fg-fact { display: flex; align-items: center; justify-content: flex-end; gap: 6px; width: 100%; height: 34px; border: 0; background: #F7FAFF; cursor: pointer; padding: 0 8px; font: inherit; color: var(--text); }
+.fg-fact b { font-weight: 700; }
+.fg-fact small { font-size: 11px; color: var(--accent-ink); font-weight: 700; white-space: nowrap; }
+.fg-fact:hover { background: var(--sky); }
+.fg-row.over .fg-fact b { color: var(--bad); font-weight: 800; }
+.fg td.fg-fdate { padding: 0 8px; font-size: 13px; color: #374151; }
+
+/* Журнал операций */
+.fg-journal > header { align-items: center; }
+.fg-jf { display: flex; gap: 8px; flex-wrap: wrap; }
+.fg-jf select { font: inherit; font-size: 14px; height: 36px; border: 1px solid #D5DCE6; border-radius: 10px; padding: 0 10px; background: #fff; color: var(--text); }
+.fg-jbtns { margin-left: auto; display: flex; gap: 8px; }
+.btn.btn-sm { min-height: 36px; padding: 0 14px; font-size: 14px; }
+.btn.fg-in { background: var(--ok); color: #fff; border-color: var(--ok); }
+.btn.fg-in:hover { filter: brightness(1.07); }
+.fg col.c-obj { width: 140px; } .fg col.c-sec { width: 130px; }
+.fg td.fg-tx { padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fg td.fg-tx .linkbtn { font: inherit; font-weight: 600; }
+.fg-jt tr.in .fc-num { color: var(--ok); }
+.fg-chip { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; background: #EEF2F8; color: var(--navy); }
+.fg-chip.s-income { background: var(--ok-bg); color: var(--ok); } .fg-chip.s-debt { background: var(--bad-bg); color: var(--bad); }
+.fg td.fg-empty { padding: 18px; text-align: center; color: var(--gray); }
+.fg-jmore { padding: 10px 18px; }
+
+/* Операции строки */
+.fg-od .fg-dlg-h { align-items: flex-start; }
+.fg-od .fg-dlg-h small { display: block; margin-top: 2px; }
+.fg-od-sum { margin: 10px 0; font-size: 14px; color: #374151; }
+.fg-od-sum .bad { color: var(--bad); }
+.fg-od-list { list-style: none; margin: 0 0 12px; padding: 0; max-height: 40vh; overflow: auto; border-top: 1px solid var(--line); }
+.fg-od-list li { display: grid; grid-template-columns: 92px 130px 1fr 70px; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px solid #F0F3F8; font-size: 14px; }
+.fg-od-list li.none { display: block; color: var(--gray); text-align: center; }
+.fg-od-list .a { font-weight: 800; text-align: right; } .fg-od-list .a.ok { color: var(--ok); }
+.fg-od-list .t small { display: block; color: var(--gray); font-size: 11.5px; }
+.fg-od-list .fg-del { height: 30px; }
+.fg-od-add { display: grid !important; grid-template-columns: 1fr 1fr; gap: 10px; }
+.fg-od-add .fg-od-note, .fg-od-add .fg-submit { grid-column: 1 / -1; }
+
 /* Сводная */
 .fg-sum { min-width: 980px; table-layout: auto; }
 .fg-sum th, .fg-sum td { padding: 0 10px; height: 38px; }
@@ -130,7 +169,7 @@ select.fc { cursor: pointer; appearance: none; background-image: linear-gradient
   .fg-sh td, .fg-total td { padding: 0 8px; } .fg-sum td { padding: 0 10px; }
   .fg-head .dh-tools { display: flex; gap: 8px; }
   .fg-head .dh-tools .btn { flex: 1; justify-content: center; }
-  .fg-head .dh-tools [data-fin-quick] { display: none; }
+  .fg-head .dh-tools { flex-wrap: wrap; } .fg-head .dh-tools [data-fin-export] { flex-basis: 100%; }
   .fg-row2 { grid-template-columns: 1fr; }
   .fg-card > header .muted { display: none; }
   .fg-card > header .muted[data-calc] { display: inline; }
@@ -141,6 +180,23 @@ select.fc { cursor: pointer; appearance: none; background-image: linear-gradient
   .fg-sheet thead th:nth-child(2) { background: #0B1F4D; }
   .fg-sheet .fg-sh td:first-child, .fg-sheet .fg-total td:first-child { position: sticky; left: 0; z-index: 2; }
   .fg-sheet col.c-n { width: 30px; }
+  /* журнал на телефоне — карточки: кому / сумма, объект · категория · дата, примечание */
+  .fg.fg-jt, .fg.fg-jt.fg-small { display: block; min-width: 0; width: 100%; }
+  .fg-jt colgroup, .fg-jt thead { display: none; }
+  .fg-jt tbody { display: block; }
+  .fg-jt tr.fg-row { display: grid; grid-template-columns: 1fr 120px 36px; grid-template-areas: "name amount del" "meta date del" "note note note";
+    border-bottom: 1px solid var(--line); padding: 6px 4px; }
+  .fg-jt tr.fg-row td { display: block; border: 0; height: auto; min-width: 0; }
+  .fg-jt tr.fg-row td:nth-child(1) { grid-area: date; } .fg-jt tr.fg-row td:nth-child(4) { grid-area: name; }
+  .fg-jt tr.fg-row td:nth-child(5) { grid-area: amount; } .fg-jt tr.fg-row td:nth-child(6) { grid-area: note; }
+  .fg-jt tr.fg-row td:nth-child(7) { grid-area: del; }
+  .fg-jt tr.fg-row td:nth-child(2), .fg-jt tr.fg-row td:nth-child(3) { grid-area: meta; font-size: 12.5px; color: var(--gray); }
+  .fg-jt tr.fg-row td:nth-child(3) { justify-self: end; padding-right: 4px; }
+  .fg-jt tr.fg-row td:nth-child(6) .fc { height: 30px; font-size: 13px; color: var(--gray); }
+  .fg-jt .fc-num { font-size: 16px; }
+  .fg-jt .fc-date { text-align: right; font-size: 12.5px; height: 28px; }
+  .fg-jbtns { margin-left: 0; width: 100%; } .fg-jbtns .btn { flex: 1; }
+  .fg-jf { width: 100%; } .fg-jf select { flex: 1; min-width: 0; }
   .fg-sum th.lbl { min-width: 150px; font-size: 13px; }
   .fg-fab { display: flex; position: fixed; right: 16px; bottom: calc(var(--tab) + 16px + env(safe-area-inset-bottom)); z-index: 60; width: 58px; height: 58px; border-radius: 50%;
     border: 0; background: var(--navy); color: #fff; align-items: center; justify-content: center; box-shadow: 0 10px 28px rgba(11,31,77,.35); cursor: pointer; }

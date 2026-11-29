@@ -8,7 +8,7 @@ from decimal import Decimal
 
 from objects.models import ConstructionObject
 
-from .models import PlanLine, WorkAct
+from .models import Operation, PlanLine, WorkAct
 
 S = PlanLine.Section
 
@@ -122,6 +122,12 @@ ACT_OBJECT = {"Арна": "Arna", "Дарын": "Daryn", "Атлант": "Atlant
 OBJECTS = list(PLAN)
 
 
+def _fact_op(ln):
+    """Факт из таблицы — одна операция в журнале (в таблице видна только сумма)."""
+    if ln.fact_amount:
+        Operation.objects.create(line=ln, date=ln.fact_date, amount=ln.fact_amount)
+
+
 def seed(objects=None):
     """objects — {имя листа: объект}; недостающие объекты создаются."""
     objects = dict(objects or {})
@@ -133,13 +139,17 @@ def seed(objects=None):
     for name, rows in PLAN.items():
         for section, title, plan, plan_date, fact, fact_date, note in rows:
             pos += 1
-            PlanLine.objects.create(construction_object=objects[name], section=section, name=title,
-                                    plan_amount=Decimal(plan), plan_date=plan_date, fact_amount=Decimal(fact),
-                                    fact_date=fact_date, note=note, position=pos)
+            ln = PlanLine.objects.create(construction_object=objects[name], section=section, name=title,
+                                         plan_amount=Decimal(plan), plan_date=plan_date, fact_amount=Decimal(fact),
+                                         fact_date=fact_date or (date.today() if fact else None), note=note,
+                                         position=pos)
+            _fact_op(ln)
     for section, title, plan, plan_date, fact, fact_date, note in DEBTS:
         pos += 1
-        PlanLine.objects.create(section=S.DEBT, name=title, plan_amount=Decimal(plan), plan_date=plan_date,
-                                fact_amount=Decimal(fact), fact_date=fact_date, note=note, position=pos)
+        ln = PlanLine.objects.create(section=S.DEBT, name=title, plan_amount=Decimal(plan), plan_date=plan_date,
+                                     fact_amount=Decimal(fact), fact_date=fact_date or (date.today() if fact else None),
+                                     note=note, position=pos)
+        _fact_op(ln)
     for i, (title, amount) in enumerate(ACTS, 1):
         key, _, work = title.partition(" ")
         obj = objects.get(ACT_OBJECT.get(key, ""))
