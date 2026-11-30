@@ -31,6 +31,9 @@ class Journal(models.Model):
     use_year = models.BooleanField("Год в номере", default=True)
     digits = models.PositiveSmallIntegerField("Цифр в номере", default=4)
     reset_yearly = models.BooleanField("Сбрасывать нумерацию каждый год", default=True)
+    case_index = models.BooleanField("Индекс дела в номере", default=True,
+                                     help_text="Номер вида 07-02/ИСХ-2026-0001: индекс дела по номенклатуре и номер "
+                                               "по журналу")
     counter = models.PositiveIntegerField("Последний номер", default=0)
     counter_year = models.PositiveIntegerField("Год счётчика", default=0)
     is_active = models.BooleanField("Активен", default=True)
@@ -47,9 +50,18 @@ class Journal(models.Model):
         parts = [self.prefix, str(year) if self.use_year else "", str(n).zfill(self.digits), self.suffix]
         return self.separator.join(p for p in parts if p)
 
+    def with_case(self, number, case):
+        """Регистрационный номер с индексом дела по номенклатуре: 07-02/ИСХ-2026-0001."""
+        if self.case_index and case and number:
+            return f"{case.index}/{number}"
+        return number
+
     @property
     def example(self):
         return self.format(self.counter + 1, date.today().year)
+
+    def example_for(self, case):
+        return self.with_case(self.example, case)
 
     def next_number(self):
         """Следующий номер. Блокирует строку журнала, поэтому двух одинаковых номеров не бывает."""
@@ -87,6 +99,8 @@ class CaseFile(models.Model):
                                     on_delete=models.SET_NULL, related_name="+")
     status = models.CharField("Статус", max_length=10, choices=Status.choices, default=Status.OPEN)
     location = models.CharField("Место хранения", max_length=120, blank=True)
+    note = models.CharField("Примечание", max_length=150, blank=True,
+                            help_text="Например: Оригиналы, Ограниченный доступ, По объектам")
 
     class Meta:
         verbose_name = "Дело (номенклатура)"
@@ -95,6 +109,27 @@ class CaseFile(models.Model):
 
     def __str__(self):
         return f"{self.index} {self.title}"
+
+    @property
+    def section(self):
+        return self.index.split("-")[0]
+
+    @property
+    def section_name(self):
+        from .nomenclature import section_name
+        return section_name(self.index)
+
+    @classmethod
+    def default_for(cls, kind, contract_type="", year=None):
+        """Дело номенклатуры по умолчанию для типа документа (входящее → 07-01, исходящее → 07-02…)."""
+        from .nomenclature import default_index
+        index = default_index(kind, contract_type)
+        if not index:
+            return None
+        qs = cls.objects.filter(index=index).exclude(status="archived")
+        year = year or date.today().year
+        return qs.filter(year=year).first() or qs.filter(year__lte=year).order_by("-year").first() or \
+            qs.order_by("year").first()
 
 
 class Template(models.Model):

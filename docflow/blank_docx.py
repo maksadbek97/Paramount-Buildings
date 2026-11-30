@@ -53,7 +53,7 @@ def _p(lines=("",), bold=False, size=24, jc=None, left=-851, first=None, tab_rig
     lines = [lines] if isinstance(lines, str) else list(lines)
     ppr = "<w:pPr>"
     if tab_right:
-        ppr += f'<w:tabs><w:tab w:val="right" w:pos="{9355 - 200}"/></w:tabs>'
+        ppr += '<w:tabs><w:tab w:val="right" w:pos="9355"/></w:tabs>'  # фамилия подписанта — ровно у правого поля
     ppr += f'<w:spacing w:after="{after}" w:line="276" w:lineRule="auto"/>'
     ppr += f'<w:ind w:left="{left}"' + (f' w:firstLine="{first}"' if first else "") + "/>"
     if jc:
@@ -63,7 +63,8 @@ def _p(lines=("",), bold=False, size=24, jc=None, left=-851, first=None, tab_rig
     for i, line in enumerate(lines):
         if i:
             runs.append("<w:r><w:br/></w:r>")
-        runs.append(_run(line, bold, size))
+        # **так** в тексте — жирным, сами звёздочки в документ не попадают
+        runs += [_run(seg, bold or k % 2 == 1, size) for k, seg in enumerate(line.split("**"))]
     return f"<w:p>{ppr}{''.join(runs)}</w:p>"
 
 
@@ -141,6 +142,9 @@ def _rebuild(blank_bytes, build, images=None):
     body = build(_top_paragraphs(xml[b0:sect]), marks)
     xml = xml[:b0] + body + xml[sect:]
     changed = {"word/document.xml": xml, "word/_rels/document.xml.rels": rels, "[Content_Types].xml": types}
+    for name in src.namelist():
+        if re.fullmatch(r"word/header\d+\.xml", name):
+            changed[name] = header_line(src.read(name).decode("utf-8"), xml[sect:])
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as dst:
         for item in src.infolist():
@@ -149,6 +153,27 @@ def _rebuild(blank_bytes, build, images=None):
         for name, data in extra.items():
             dst.writestr(name, data)
     return out.getvalue()
+
+
+def header_line(header, sect):
+    """Линия под реквизитами в шапке бланка — ровно по полям текста (слева и справа одинаково).
+    Тело документа начинается с отступа -851 твип от левого поля и кончается у правого поля."""
+    def num(pattern, default):
+        m = re.search(pattern, sect)
+        return int(m.group(1)) if m else default
+    page_w = num(r'<w:pgSz[^>]*w:w="(\d+)"', 11906)
+    left, right = num(r'<w:pgMar[^>]*w:left="(\d+)"', 1701), num(r'<w:pgMar[^>]*w:right="(\d+)"', 850)
+    x0, x1 = -851, page_w - right - left
+
+    def anchor(m):
+        a = m.group(0)
+        a = re.sub(r'(<wp:positionH relativeFrom="column"><wp:posOffset>)-?\d+', rf"\g<1>{x0 * 635}", a, count=1)
+        a = re.sub(r'(<wp:extent cx=")\d+', rf"\g<1>{(x1 - x0) * 635}", a, count=1)
+        return re.sub(r'(<a:ext cx=")\d+', rf"\g<1>{(x1 - x0) * 635}", a, count=1)
+    header = re.sub(r'<wp:anchor\b(?:(?!</wp:anchor>).)*?prst="line"(?:(?!</wp:anchor>).)*?</wp:anchor>', anchor, header,
+                    flags=re.S)
+    return re.sub(r'(<v:line\b[^>]*?from=")-?[\d.]+pt,([\d.]+pt" to=")-?[\d.]+pt,',
+                  lambda m: f"{m.group(1)}{x0 / 20:g}pt,{m.group(2)}{x1 / 20:g}pt,", header)
 
 
 def _anchored(paras):
@@ -188,7 +213,7 @@ def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraph
         # надпись «Исп.» привязана к абзацу под номером — ставим её туда же, как на бланке
         out = [_number_date(number, date_text), *keep, _p()]
         out.append(_p(addressee.split("\n"), bold=True, left=4600))
-        out += [_p(), _p(subject, bold=True, after=120)]
+        out += [_p(), _p(subject, bold=True), _p()]  # пустая строка между темой и текстом
         out += [_p(t, jc="both", first=709, after=60) for t in paragraphs if t.strip()]
         if attachments:
             out += [_p(), _p("Приложения:", bold=True)]

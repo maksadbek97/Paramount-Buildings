@@ -3,7 +3,7 @@
    берём файл утверждённого бланка (шапка, логотип, водяной знак) и подставляем в тело номер, дату и текст.
    Весь текст документа — Arial 12 pt. Работает и в статической демо-версии, без сервера. */
 (function () {
-  var W = 1240, H = 1754, M = 88, PT = 25, HEAD = 16, LH = 38;
+  var W = 1240, H = 1754, M = 88, PT = 25, HEAD = 16, LH = 38, SUBJECT_TOP = 150;
   var INK = 'rgb(40,48,66)', SEAL = 'rgb(36,74,170)', LINE = 'rgb(47,74,110)', GRAY = 'rgb(110,120,140)';
   var FONT = 'Arial, "Liberation Sans", Helvetica, sans-serif';
   var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -37,6 +37,14 @@
     });
     if (!points.length) { points = basis; basis = []; }
     return {basis: basis.join(' '), points: points};
+  }
+  function plain(t) { return String(t || '').replace(/\*\*/g, ''); } // тема и адресат и так жирные
+  function boldWords(text) { // **так** — жирным, звёздочки не печатаются (как bold_words в pdf.py)
+    var out = [];
+    String(text).split('**').forEach(function (seg, k) {
+      seg.split(/\s+/).filter(Boolean).forEach(function (w) { out.push([w, k % 2 === 1]); });
+    });
+    return out;
   }
   function wrap(ctx, text, fnt, width) {
     ctx.font = fnt;
@@ -96,21 +104,32 @@
       col[1].forEach(function (t, i) { text(ctx, t, col[0], y, HEAD, i === 0 && col[0] !== 552, 'left', 'rgb(20,24,36)'); y += 25; });
     });
     ctx.strokeStyle = LINE; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(M, 366); ctx.lineTo(W - 40, 366); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(M, 366); ctx.lineTo(W - M, 366); ctx.stroke(); // линия ровно по полям текста
     return 410;
   }
   function numberLine(ctx, x, y, number, dt) {
     text(ctx, '№ ' + (number || '___________________'), x, y, PT);
     text(ctx, dt ? dateWords(dt) : '«___» ___________ 20__ г.', x, y + LH, PT);
   }
-  function body(ctx, y, paras, maxY) {
+  function body(ctx, y, paras, maxY) { // абзацы по ширине между полями, красная строка (как _body в pdf.py)
+    ctx.font = font(PT); var space = ctx.measureText(' ').width, width = W - 2 * M;
+    function measure(w, b) { ctx.font = font(PT, b); return ctx.measureText(w).width; }
     for (var k = 0; k < paras.length; k++) {
-      var para = paras[k]; if (!para) continue;
-      var bold = para.indexOf('**') === 0, t = para.replace(/^\*+|\*+$/g, '');
-      var rows = wrap(ctx, t, font(PT, bold), W - 2 * M);
-      for (var i = 0; i < rows.length; i++) {
+      var para = paras[k]; if (!para || !String(para).trim()) continue;
+      var words = boldWords(para), wholeBold = /^\s*\*\*/.test(para) && words.every(function (x) { return x[1]; });
+      var indent = wholeBold ? 0 : 40, lines = [], cur = [], curW = 0;
+      words.forEach(function (x) {
+        var w = measure(x[0], x[1]), avail = width - (lines.length ? 0 : indent);
+        if (cur.length && curW + space + w > avail) { lines.push([lines.length ? 0 : indent, cur, true]); cur = []; curW = 0; }
+        cur.push([x[0], x[1], w]); curW += (cur.length > 1 ? space : 0) + w;
+      });
+      if (cur.length) lines.push([lines.length ? 0 : indent, cur, false]);
+      for (var i = 0; i < lines.length; i++) {
         if (y > maxY) { text(ctx, '…', M, y, PT); return y + 36; }
-        text(ctx, rows[i], M + (i === 0 && !bold ? 40 : 0), y, PT, bold);
+        var x0 = lines[i][0], row = lines[i][1], gaps = row.length - 1, sum = 0;
+        row.forEach(function (r) { sum += r[2]; });
+        var extra = lines[i][2] && gaps ? (width - x0 - sum - space * gaps) / gaps : 0, x = M + x0;
+        row.forEach(function (r) { text(ctx, r[0], x, y, PT, r[1]); x += r[2] + space + extra; });
         y += Math.floor(PT * 1.5);
       }
       y += 16;
@@ -155,10 +174,10 @@
   function drawLetter(ctx, d, doc) {
     var y = letterhead(ctx, d, doc._logo, doc._mark), ay = y;
     numberLine(ctx, M, y, doc.number, doc.date);
-    wrap(ctx, doc.addressee || '', font(PT, true), 470).forEach(function (row) { text(ctx, row, W - M - 470, ay, PT, true); ay += LH; });
-    y = Math.max(y + 120, ay + 30);
-    wrap(ctx, doc.subject || '', font(PT, true), W - 2 * M).forEach(function (row) { text(ctx, row, M, y, PT, true); y += LH; });
-    y = body(ctx, y + 22, doc.paragraphs || [], H - 470);
+    wrap(ctx, plain(doc.addressee), font(PT, true), 470).forEach(function (row) { text(ctx, row, W - M - 470, ay, PT, true); ay += LH; });
+    y = Math.max(y + SUBJECT_TOP, ay + 50); // тема — с отступом от номера, даты и адресата
+    wrap(ctx, plain(doc.subject), font(PT, true), W - 2 * M).forEach(function (row) { text(ctx, row, M, y, PT, true); y += LH; });
+    y = body(ctx, y + LH, doc.paragraphs || [], H - 470); // пустая строка между темой и текстом
     var att = doc.attachments || [];
     if (att.length) {
       y += 6; text(ctx, 'Приложения:', M, y, PT, true); y += LH;
@@ -177,10 +196,10 @@
     var y = letterhead(ctx, d, doc._logo, doc._mark) + 30;
     text(ctx, 'БҰЙРЫҚ', M, y, PT, true); text(ctx, 'ПРИКАЗ', W - M, y, PT, true, 'right');
     numberLine(ctx, M, y + 58, doc.number, doc.date);
-    y += 170;
-    wrap(ctx, doc.title || '', font(PT, true), 760).forEach(function (row) { text(ctx, row, M + 60, y, PT, true); y += LH; });
+    y += 190;
+    wrap(ctx, plain(doc.title), font(PT, true), 760).forEach(function (row) { text(ctx, row, M + 60, y, PT, true); y += LH; });
     var paras = (doc.basis ? [doc.basis] : []).concat(['**ПРИКАЗЫВАЮ:'], (doc.points || []).map(function (p, i) { return (i + 1) + '. ' + p; }));
-    y = body(ctx, y + 24, paras, H - 470);
+    y = body(ctx, y + LH, paras, H - 470);
     y = Math.max(y + 60, H - 430);
     text(ctx, doc.signerPos || '', M + 60, y, PT, true);
     text(ctx, doc.signerName || '', W - M, y, PT, true, 'right');
@@ -252,11 +271,13 @@
   }
   function p(lines, o) {
     o = o || {}; lines = lines === undefined ? [''] : (typeof lines === 'string' ? [lines] : lines);
-    var ppr = '<w:pPr>' + (o.tab ? '<w:tabs><w:tab w:val="right" w:pos="9155"/></w:tabs>' : '') +
+    var ppr = '<w:pPr>' + (o.tab ? '<w:tabs><w:tab w:val="right" w:pos="9355"/></w:tabs>' : '') +
       '<w:spacing w:after="' + (o.after || 0) + '" w:line="276" w:lineRule="auto"/>' +
       '<w:ind w:left="' + (o.left === undefined ? -851 : o.left) + '"' + (o.first ? ' w:firstLine="' + o.first + '"' : '') + '/>' +
       (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '') + '</w:pPr>';
-    return '<w:p>' + ppr + lines.map(function (l, i) { return (i ? '<w:r><w:br/></w:r>' : '') + run(l, o.bold); }).join('') + '</w:p>';
+    return '<w:p>' + ppr + lines.map(function (l, i) {
+      return (i ? '<w:r><w:br/></w:r>' : '') + String(l).split('**').map(function (seg, k) { return run(seg, o.bold || k % 2 === 1); }).join('');
+    }).join('') + '</w:p>';
   }
   function numberDate(doc) { return p(['№ ' + (doc.number || '___________________'), doc.date ? dateWords(doc.date) : '«___» ___________ 20__ г.']); }
   var EMU = 6096;
@@ -286,7 +307,7 @@
   function letterBody(paras, doc, marks) {
     var anchored = paras.filter(function (x) { return /<w:drawing|<w:pict|<mc:AlternateContent/.test(x); });
     var keep = anchored.map(function (x) { return executorBox(x, doc.executor, (doc.executorPhone || '').replace(/[\s-]/g, ''), doc.blankNumber); });
-    var out = [numberDate(doc)].concat(keep, [p(), p(String(doc.addressee || '').split('\n'), {bold: true, left: 4600}), p(), p(doc.subject || '', {bold: true, after: 120})]);
+    var out = [numberDate(doc)].concat(keep, [p(), p(String(doc.addressee || '').split('\n'), {bold: true, left: 4600}), p(), p(doc.subject || '', {bold: true}), p()]);
     (doc.paragraphs || []).forEach(function (t) { if (t.trim()) out.push(p(t, {jc: 'both', first: 709, after: 60})); });
     if ((doc.attachments || []).length) {
       out.push(p(), p('Приложения:', {bold: true}));
@@ -304,6 +325,16 @@
     out.push(p(), p(), withMarks(p((doc.signerPos || '') + '\t' + (doc.signerName || ''), {bold: true, left: -142, tab: true}), marks));
     out.push(blankNoPara(doc.blankNumber));
     return out.join('');
+  }
+  // Линия под реквизитами в шапке бланка — ровно по полям текста (как header_line() в blank_docx.py)
+  function headerLine(h, sect) {
+    var g = function (re, def) { var m = sect.match(re); return m ? +m[1] : def; };
+    var pw = g(/<w:pgSz[^>]*w:w="(\d+)"/, 11906), left = g(/<w:pgMar[^>]*w:left="(\d+)"/, 1701), right = g(/<w:pgMar[^>]*w:right="(\d+)"/, 850);
+    var x0 = -851, x1 = pw - right - left; // твипы от левого поля: тело документа начинается с отступа -851
+    return h.replace(/(<wp:anchor[^>]*>(?:(?!<\/wp:anchor>)[\s\S])*?prst="line"(?:(?!<\/wp:anchor>)[\s\S])*?<\/wp:anchor>)/g, function (a) {
+      return a.replace(/(<wp:positionH relativeFrom="column"><wp:posOffset>)-?\d+/, '$1' + x0 * 635)
+        .replace(/(<wp:extent cx=")\d+/, '$1' + (x1 - x0) * 635).replace(/(<a:ext cx=")\d+/, '$1' + (x1 - x0) * 635);
+    }).replace(/(<v:line\b[^>]*?from=")-?[\d.]+pt,([\d.]+pt" to=")-?[\d.]+pt,/g, '$1' + x0 / 20 + 'pt,$2' + x1 / 20 + 'pt,');
   }
   function docxBlob(doc, url) {
     if (!url) return Promise.reject(new Error('Нет файла бланка (DOCX)'));
@@ -338,6 +369,12 @@
         var paras = topParagraphs(xml.slice(b0, sect));
         xml = xml.slice(0, b0) + (doc.kind === 'order' ? orderBody : letterBody)(paras, doc, marks) + xml.slice(sect);
         zip.file('word/document.xml', xml); zip.file('word/_rels/document.xml.rels', rels); zip.file('[Content_Types].xml', types);
+        var sectPr = xml.slice(xml.lastIndexOf('<w:sectPr'));
+        return Promise.all(Object.keys(zip.files).filter(function (n) { return /^word\/header\d+\.xml$/.test(n); }).map(function (n) {
+          return zip.file(n).async('string').then(function (h) { zip.file(n, headerLine(h, sectPr)); });
+        }));
+      })
+      .then(function () {
         return zip.generateAsync({type: 'blob', compression: 'DEFLATE', mimeType: DOCX_MIME});
       });
   }

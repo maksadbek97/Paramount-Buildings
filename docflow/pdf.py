@@ -34,6 +34,35 @@ def wrap(text, fnt, width):
     return rows
 
 
+def plain(text):
+    """Текст без разметки **жирного** — для строк, которые и так целиком жирные (тема, адресат)."""
+    return str(text or "").replace("**", "")
+
+
+def bold_words(text):
+    """Слова абзаца с признаком «жирный»: **так** в тексте — жирным шрифтом, сами звёздочки не печатаются."""
+    words = []
+    for k, seg in enumerate(str(text).split("**")):
+        words += [(w, k % 2 == 1) for w in seg.split()]
+    return words
+
+
+def layout(words, measure, space, width, first_indent=0):
+    """Строки абзаца: [(отступ, [(слово, жирный, ширина)], растянуть)] — по ширине, последняя строка по левому краю."""
+    lines, cur, cur_w = [], [], 0
+    for word, bold in words:
+        w = measure(word, bold)
+        avail = width - (first_indent if not lines else 0)
+        if cur and cur_w + space + w > avail:
+            lines.append(((first_indent if not lines else 0), cur, True))
+            cur, cur_w = [], 0
+        cur.append((word, bold, w))
+        cur_w += (space if len(cur) > 1 else 0) + w
+    if cur:
+        lines.append(((first_indent if not lines else 0), cur, False))
+    return lines
+
+
 def _static_img(name):
     for d in settings.STATICFILES_DIRS:
         p = Path(d) / "img" / name
@@ -71,6 +100,9 @@ def _by_commas(text, fnt, width):
     return [r for row in rows for r in (wrap(row, fnt, width) if fnt.getlength(row) > width else [row])]
 
 
+RIGHT_COL = 876  # правая колонка шапки кончается ровно у правого поля текста (W - M)
+
+
 def letterhead_columns(company):
     """Три колонки шапки бланка: [(x, [строки])]. Те же строки рисует предпросмотр в браузере (blank.js)."""
     short = company.short_name or company.name.replace("ТОО", "").strip(" «»") or "Paramount Buildings"
@@ -81,7 +113,8 @@ def letterhead_columns(company):
         (552, [f"Тел: {_phone(company.phone)}" if company.phone else "",
                f"e-mail: {company.email}" if company.email else "",
                f"www. {company.website}" if company.website else ""]),
-        (880, [company.name, *_by_commas(address, font(HEAD), W - 880 - 30), f"БИН {bin_}" if bin_ else ""]),
+        (RIGHT_COL, [company.name, *_by_commas(address, font(HEAD), W - M - RIGHT_COL),
+                     f"БИН {bin_}" if bin_ else ""]),
     ]
     return [(x, [r for r in rows if r]) for x, rows in cols]
 
@@ -103,7 +136,7 @@ def _letterhead(img, d, company):
             bold = i == 0 and x != 552
             d.text((x, y), t, font=font(HEAD, bold), fill=(20, 24, 36))
             y += 25
-    d.line([M, 366, W - 40, 366], fill=LINE, width=2)
+    d.line([M, 366, W - M, 366], fill=LINE, width=2)  # линия ровно по полям текста: слева и справа по M
     return 410
 
 
@@ -233,18 +266,26 @@ def _blank_note(d, note):
 
 
 def _body(d, y, paragraphs, size=PT, gap=16, indent=True, max_y=H - 470):
-    f = font(size)
+    """Абзацы по ширине между полями M и W - M, красная строка; **текст** — жирным, без звёздочек."""
+    regular, bold_f = font(size), font(size, True)
+    space = regular.getlength(" ")
     for para in paragraphs:
-        if not para:
+        if not para or not str(para).strip():
             continue
-        bold = para.startswith("**")
-        text = para.strip("*")
-        fnt = font(size, True) if bold else f
-        for i, row in enumerate(wrap(text, fnt, W - 2 * M - (0 if not indent else 0))):
+        words = bold_words(para)
+        whole_bold = str(para).lstrip().startswith("**") and all(b for _, b in words)
+        lines = layout(words, lambda w, b: (bold_f if b else regular).getlength(w), space, W - 2 * M,
+                       40 if indent and not whole_bold else 0)
+        for x0, row, justify in lines:
             if y > max_y:
-                d.text((M, y), "…", font=f, fill=INK)
+                d.text((M, y), "…", font=regular, fill=INK)
                 return y + 36
-            d.text((M + (40 if indent and i == 0 and not bold else 0), y), row, font=fnt, fill=INK)
+            gaps = len(row) - 1
+            extra = (W - 2 * M - x0 - sum(w for _, _, w in row) - space * gaps) / gaps if justify and gaps else 0
+            x = M + x0
+            for word, b, w in row:
+                d.text((x, y), word, font=bold_f if b else regular, fill=INK)
+                x += w + space + extra
             y += int(size * 1.5)
         y += gap
     return y
@@ -269,6 +310,9 @@ def _number_line(d, x, y, number, date_text):
            fill=INK)
 
 
+SUBJECT_TOP = 150  # от строки номера до темы письма (номер, дата, пустая строка)
+
+
 def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signer_pos="", signer_name="",
                sign=False, seal=False, attachments=(), executor="", executor_phone="", sign_img=None, seal_img=None,
                blank_number=""):
@@ -278,14 +322,14 @@ def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signe
     y = _letterhead(img, d, company)
     _number_line(d, M, y, number, date_text)
     ay = y
-    for row in wrap(addressee, font(PT, True), 470):
+    for row in wrap(plain(addressee), font(PT, True), 470):
         d.text((W - M - 470, ay), row, font=font(PT, True), fill=INK)
         ay += 38
-    y = max(y + 120, ay + 30)
-    for row in wrap(subject, font(PT, True), W - 2 * M):
+    y = max(y + SUBJECT_TOP, ay + 50)  # тема — с отступом от номера, даты и адресата
+    for row in wrap(plain(subject), font(PT, True), W - 2 * M):
         d.text((M, y), row, font=font(PT, True), fill=INK)
         y += 38
-    y += 22
+    y += 38  # пустая строка между темой и текстом
     y = _body(d, y, paragraphs)
     if attachments:
         y += 6
@@ -314,11 +358,11 @@ def order_pdf(company, number, date_text, title, basis, points, signer_pos, sign
     d.text((M, y), "БҰЙРЫҚ", font=font(PT, True), fill=INK)
     d.text((W - M, y), "ПРИКАЗ", font=font(PT, True), fill=INK, anchor="ra")
     _number_line(d, M, y + 58, number, date_text)
-    y += 170
-    for row in wrap(title, font(PT, True), 760):
+    y += 190  # заголовок приказа — с отступом от номера и даты
+    for row in wrap(plain(title), font(PT, True), 760):
         d.text((M + 60, y), row, font=font(PT, True), fill=INK)
         y += 38
-    y += 24
+    y += 38  # пустая строка перед текстом
     y = _body(d, y, ([basis] if basis else []) + ["**ПРИКАЗЫВАЮ:"] + [f"{i}. {p}" for i, p in enumerate(points, 1)])
     y = max(y + 60, H - 430)
     d.text((M + 60, y), signer_pos, font=font(PT, True), fill=INK)

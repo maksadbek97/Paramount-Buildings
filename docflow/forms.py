@@ -94,7 +94,16 @@ class DocumentForm(StaffMixin, forms.ModelForm):
             self.fields["parent"].queryset = Document.objects.filter(kind="incoming").order_by("-doc_date")
             self.fields["parent"].label = "В ответ на входящее"
         if "case" in self.fields:
-            self.fields["case"].queryset = CaseFile.objects.exclude(status="archived")
+            f = self.fields["case"]
+            f.queryset = CaseFile.objects.exclude(status="archived").order_by("index", "-year")
+            f.required = False  # не выбрано — подставляется дело по умолчанию для типа документа (clean_case)
+            f.label = "Дело по номенклатуре"
+            f.help_text = "Индекс дела войдёт в регистрационный номер: 07-02/ИСХ-2026-0001."
+            f.empty_label = "— выберите дело —"
+            if not self.instance.pk and not self.initial.get("case"):
+                default = CaseFile.default_for(kind)
+                if default:
+                    self.initial["case"] = default.pk
         labels = {"incoming": {"counterparty": "Отправитель", "title": "Тема", "doc_date": "Дата письма",
                                "responsible": "Исполнитель"},
                   "outgoing": {"counterparty": "Адресат", "title": "Тема"},
@@ -111,6 +120,12 @@ class DocumentForm(StaffMixin, forms.ModelForm):
             self.fields["counterparty"].required = True
             self.fields["amount"].required = True
             self.fields["contract_type"].required = True
+
+    def clean_case(self):
+        case = self.cleaned_data.get("case") or CaseFile.default_for(self.kind, self.data.get("contract_type", ""))
+        if not case:
+            raise forms.ValidationError("Выберите дело по номенклатуре — каждый документ регистрируется в деле.")
+        return case
 
     def save(self, commit=True):
         doc = super().save(commit=False)
@@ -143,14 +158,16 @@ class TaskForm(StaffMixin, forms.ModelForm):
 
 
 class CaseForm(StaffMixin, forms.ModelForm):
-    fieldsets = [("Дело", "Индекс вида 02-03: раздел подразделения и номер дела.",
-                  ["index", "title", "department", "year", "doc_types"]),
-                 ("Хранение", "", ["retention", "retention_years", "basis", "responsible", "location", "status"])]
+    fieldsets = [("Дело", "Индекс вида 03-04: номер раздела номенклатуры (01–08) и номер дела в разделе.",
+                  ["index", "title", "department", "year", "doc_types", "note"]),
+                 ("Хранение", "«По Перечню» — срок по статье Перечня; для расчёта «хранить до» укажите его в годах "
+                              "(0 — постоянно).",
+                  ["retention", "retention_years", "basis", "responsible", "location", "status"])]
     wide = {"title"}
 
     class Meta:
         model = CaseFile
-        fields = ["index", "title", "department", "year", "doc_types", "retention", "retention_years", "basis",
+        fields = ["index", "title", "department", "year", "doc_types", "note", "retention", "retention_years", "basis",
                   "responsible", "location", "status"]
 
     def __init__(self, *a, **kw):
@@ -160,12 +177,13 @@ class CaseForm(StaffMixin, forms.ModelForm):
 
 class JournalForm(forms.ModelForm):
     fieldsets = [("Журнал", "", ["name", "kind", "is_active"]),
-                 ("Нумерация", "Номер собирается так: префикс – год – номер – суффикс.",
-                  ["prefix", "suffix", "separator", "use_year", "digits", "reset_yearly"])]
+                 ("Нумерация", "Номер собирается так: индекс дела / префикс – год – номер – суффикс.",
+                  ["case_index", "prefix", "suffix", "separator", "use_year", "digits", "reset_yearly"])]
 
     class Meta:
         model = Journal
-        fields = ["name", "kind", "is_active", "prefix", "suffix", "separator", "use_year", "digits", "reset_yearly"]
+        fields = ["name", "kind", "is_active", "prefix", "suffix", "separator", "use_year", "digits", "reset_yearly",
+                  "case_index"]
 
 
 class TemplateForm(StaffMixin, forms.ModelForm):

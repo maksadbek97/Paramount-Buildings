@@ -12,7 +12,7 @@ from core.demo_pdf import document_pdf
 from objects.models import ConstructionObject
 from staff.models import Employee
 
-from . import pdf, services
+from . import nomenclature, pdf, services
 from .models import (Approval, ArchiveRecord, CaseFile, DocEvent, DocTask, Document, DocumentFile, Journal,
                      Recipient, Seal, SealUsage, Template)
 
@@ -56,48 +56,26 @@ def seed():
         ("custom", "Акты и накладные", "АКТ", "", True, 3, 0),
     ]:
         J[kind] = Journal.objects.create(name=name, kind=kind, prefix=prefix, suffix=suffix, use_year=use_year,
-                                         digits=digits, counter=counter, counter_year=today.year)
+                                         digits=digits, counter=counter, counter_year=today.year,
+                                         case_index=kind != "contract")
     J["outgoing"].counter = 211  # с начала года
     J["outgoing"].save()
 
-    # ---------- номенклатура дел ----------
-    C = {}
-    for idx, title, dp, types, ret, years, basis, who, loc in [
-        ("01-01", "Приказы по основной деятельности", adm, "Приказы", "Постоянно", 0, "Перечень, ст. 19а", A,
-         "Кабинет директора, шкаф 1"),
-        ("01-02", "Входящая корреспонденция", adm, "Входящие письма", "5 лет", 5, "Перечень, ст. 27", A,
-         "Приёмная, шкаф 2"),
-        ("01-03", "Исходящая корреспонденция", adm, "Исходящие письма", "5 лет", 5, "Перечень, ст. 27", A,
-         "Приёмная, шкаф 2"),
-        ("01-04", "Служебные записки и внутренние распоряжения", adm, "Внутренние документы", "3 года", 3,
-         "Перечень, ст. 31", A, "Приёмная, шкаф 3"),
-        ("01-05", "Договоры с заказчиками и генподрядчиками", adm, "Договоры", "5 лет после окончания", 5,
-         "Перечень, ст. 315", B, "Сейф директора"),
-        ("01-06", "Протоколы совещаний", adm, "Протоколы", "10 лет", 10, "Перечень, ст. 18", A,
-         "Приёмная, шкаф 3"),
-        ("02-01", "Исполнительная документация по объектам", pto, "Акты скрытых работ, схемы", "10 лет", 10,
-         "Перечень, ст. 1102", M, "ПТО, стеллаж 1"),
-        ("02-02", "Акты выполненных работ (КС-2, КС-3)", pto, "Акты", "5 лет", 5, "Перечень, ст. 362", M,
-         "ПТО, стеллаж 2"),
-        ("02-03", "Переписка с генподрядчиками по объектам", pto, "Письма по объектам", "5 лет", 5,
-         "Перечень, ст. 27", M, "ПТО, стеллаж 2"),
-        ("03-01", "Документы по охране труда на объектах", site, "Приказы, инструктажи", "10 лет", 10,
-         "Перечень, ст. 610", R, "Прорабская Atlant"),
-        ("04-01", "Договоры поставки и услуг", acc, "Договоры", "5 лет после окончания", 5, "Перечень, ст. 315",
-         H, "Бухгалтерия, шкаф 1"),
-        ("04-02", "Счета, накладные, акты сверки", acc, "Первичные документы", "5 лет", 5, "Перечень, ст. 362", H,
-         "Бухгалтерия, шкаф 2"),
-        ("05-01", "Документы по электроснабжению объектов", tech, "Акты, графики, допуски", "5 лет", 5,
-         "Перечень, ст. 1050", I, "Техническая служба"),
+    # ---------- номенклатура дел (утверждённая, 2026–2027) ----------
+    C = nomenclature.load(CaseFile)
+    for idx, dp, who, loc in [
+        ("01-01", adm, B, "Сейф директора"), ("01-03", adm, A, "Кабинет директора, шкаф 1"),
+        ("01-07", adm, A, "Приёмная, шкаф 3"), ("02-01", adm, A, "Сейф директора"),
+        ("03-04", acc, H, "Бухгалтерия, шкаф 2"), ("04-01", adm, B, "Сейф директора"),
+        ("04-02", acc, H, "Бухгалтерия, шкаф 1"), ("04-03", pto, M, "ПТО, стеллаж 2"),
+        ("05-06", pto, M, "ПТО, стеллаж 1"), ("05-07", pto, M, "ПТО, стеллаж 2"),
+        ("05-10", tech, I, "Техническая служба"), ("06-02", site, R, "Прорабская Atlant"),
+        ("07-01", adm, A, "Приёмная, шкаф 2"), ("07-02", adm, A, "Приёмная, шкаф 2"),
+        ("07-03", adm, A, "Приёмная, шкаф 2"), ("07-04", adm, H, "Приёмная, шкаф 2"),
     ]:
-        C[idx] = CaseFile.objects.create(index=idx, title=title, department=dp, doc_types=types, year=today.year,
-                                         retention=ret, retention_years=years, basis=basis, responsible=who,
-                                         location=loc)
-    C["01-01/25"] = CaseFile.objects.create(index="01-01", title="Приказы по основной деятельности", department=adm,
-                                            year=today.year - 1, retention="Постоянно", retention_years=0,
-                                            responsible=A, status="archived", location="Архив, стеллаж А-1")
-    C["01-05/25"] = CaseFile.objects.create(index="01-05", title="Договоры с заказчиками и генподрядчиками",
-                                            department=adm, year=today.year - 1, retention="5 лет после окончания",
+        CaseFile.objects.filter(pk=C[idx].pk).update(department=dp, responsible=who, location=loc)
+    C["04-01/25"] = CaseFile.objects.create(index="04-01", title=C["04-01"].title, department=adm,
+                                            year=C["04-01"].year - 1, retention=C["04-01"].retention,
                                             retention_years=5, responsible=B, status="archived",
                                             location="Архив, стеллаж А-2")
 
@@ -171,6 +149,8 @@ def seed():
         kw.setdefault("journal", J.get(kind) if kind != "act" else J["custom"])
         if kw.get("number") is None:
             kw["number"] = ""
+        if kw["number"] and kw.get("journal") and kw.get("case"):
+            kw["number"] = kw["journal"].with_case(kw["number"], kw["case"])
         if kw["number"] and "reg_date" not in kw:
             kw["reg_date"] = d(day)
         doc = Document.objects.create(kind=kind, title=title, doc_date=d(day), created_at=at(d(day), 9, 5), **kw)
@@ -181,7 +161,7 @@ def seed():
     mk("C1", "contract", "Субподряд: кладка, штукатурка и армирование, Atlant", -62,
        number="СП-14/2026", counterparty="ТОО «Астана Курылыс Груп»", construction_object=o1,
        contract_type="subcontract", amount=D("812000000"), paid=D("34500000"), valid_from=d(-60), valid_until=d(150),
-       guarantee_until=d(880), status="execution", responsible=A, signer=B, author=M, department=adm, case=C["01-05"],
+       guarantee_until=d(880), status="execution", responsible=A, signer=B, author=M, department=adm, case=C["04-01"],
        template=T["TPL-SUB"], keywords="субподряд, кладка, штукатурка, армирование",
        summary="Выполнение работ по кладке перегородок из газоблока, штукатурке стен и армированию на 12-этажном "
                "жилом доме Atlant. Оплата ежемесячно по актам КС-2 и справкам КС-3 в течение "
@@ -189,50 +169,50 @@ def seed():
     mk("C2", "contract", "Субподряд: отделочные работы, Daryn", -92, number="СП-09/2026",
        counterparty="ТОО «Алатау Строй Инвест»", construction_object=o2, contract_type="subcontract",
        amount=D("96000000"), paid=D("5000000"), valid_from=d(-90), valid_until=d(15), guarantee_until=d(745),
-       status="execution", responsible=A, signer=B, author=M, department=adm, case=C["01-05"], template=T["TPL-SUB"],
+       status="execution", responsible=A, signer=B, author=M, department=adm, case=C["04-01"], template=T["TPL-SUB"],
        keywords="субподряд, отделка, штукатурка",
        summary="Штукатурные и отделочные работы, кладка перегородок 3–9 этажей бизнес-центра. Окончание работ — "
                "по графику, приёмка поэтажно.")
     mk("C3", "contract", "Генподряд: строительство школы на 600 мест, мкр. Нурсат, г. Шымкент", -6,
        counterparty="ГУ «Управление образования г. Шымкент»", construction_object=o3, contract_type="customer",
        amount=D("240000000"), valid_from=d(20), valid_until=d(300), status="approval", responsible=A, signer=B,
-       author=A, department=adm, case=C["01-05"], due_date=d(3), priority="high", journal=J["contract"],
+       author=A, department=adm, case=C["04-01"], due_date=d(3), priority="high", journal=J["contract"],
        keywords="школа, генподряд, госзаказ",
        summary="Проект договора по итогам конкурса. Строительно-монтажные работы, сроки — 280 дней с даты "
                "передачи площадки. Аванс 30% после подписания.")
     mk("C4", "contract", "Поставка цемента М400 и песка на объекты в Астане", -150, number="Д-2026-011",
        counterparty="ТОО «Central Asia Cement»", contract_type="supply", amount=D("18500000"), paid=D("11200000"),
        valid_from=d(-150), valid_until=d(40), status="execution", responsible=H, signer=B, author=H, department=acc,
-       case=C["04-01"], template=T["TPL-SUP"], keywords="цемент, песок, поставка",
+       case=C["04-02"], template=T["TPL-SUP"], keywords="цемент, песок, поставка",
        summary="Поставка цемента М400 и песка по заявкам, доставка на объекты в г. Астане, оплата по факту поставки.")
     mk("C5", "contract", "Поставка арматуры Ø12", -120, number="Д-2026-012", counterparty="ТОО «КазМеталл Снаб»",
        contract_type="supply", amount=D("24150000"), paid=D("24150000"), valid_from=d(-120), valid_until=d(-5),
-       status="closed", responsible=H, signer=B, author=H, department=acc, case=C["04-01"], template=T["TPL-SUP"],
+       status="closed", responsible=H, signer=B, author=H, department=acc, case=C["04-02"], template=T["TPL-SUP"],
        keywords="арматура, металл", summary="Поставка 70 т арматуры А500С Ø12. Обязательства выполнены полностью.")
     mk("C6", "contract", "Поставка газоблока D500 и клея", -70, number="Д-2026-013", counterparty="ТОО «Газоблок Астана»",
        contract_type="supply", construction_object=o1, amount=D("31800000"), paid=D("19080000"), valid_from=d(-70),
-       valid_until=d(110), status="execution", responsible=H, signer=B, author=H, department=acc, case=C["04-01"],
+       valid_until=d(110), status="execution", responsible=H, signer=B, author=H, department=acc, case=C["04-02"],
        template=T["TPL-SUP"], keywords="газоблок, клей",
        summary="Поставка газоблока D500 (1200 м³) и клея для газоблока по графику отгрузок на Atlant.")
     mk("C7", "contract", "Аренда офиса", -345, number="А-17", counterparty="ТОО «Нурсая Инвест»",
        contract_type="rent", amount=D("9600000"), paid=D("8800000"), valid_from=d(-345), valid_until=d(20),
-       status="execution", responsible=B, signer=B, author=A, department=adm, case=C["04-01"],
+       status="execution", responsible=B, signer=B, author=A, department=adm, case=C["04-02"],
        keywords="аренда, офис", summary="Аренда офиса 120 м², 800 000 ₸ в месяц. Продлить заранее — за 30 дней.")
     mk("C8", "contract", "Услуги автокрана 25 т на Atlant", -40, number="Д-2026-014",
        counterparty="ИП «Ержанов К. С.»", construction_object=o1, contract_type="services", amount=D("4400000"),
        paid=D("1320000"), valid_from=d(-40), valid_until=d(80), status="execution", responsible=R, signer=B,
-       author=R, department=site, case=C["04-01"], keywords="автокран, техника",
+       author=R, department=site, case=C["04-02"], keywords="автокран, техника",
        summary="Услуги автокрана 25 т с машинистом, 22 000 ₸ за машино-час, по заявкам прораба.")
     mk("C9", "contract", "Дополнительное соглашение № 1 к договору СП-14/2026: увеличение объёма кладки", -3,
        counterparty="ТОО «Астана Курылыс Груп»", construction_object=o1, contract_type="subcontract",
        amount=D("38600000"), valid_from=d(0), valid_until=d(150), status="signing", responsible=A, signer=B, author=M,
-       department=adm, case=C["01-05"], subtype="Допсоглашение", due_date=d(2), journal=J["contract"],
+       department=adm, case=C["04-01"], subtype="Допсоглашение", due_date=d(2), journal=J["contract"],
        keywords="допсоглашение, кладка", summary="Дополнительный объём кладки перегородок 10–12 этажей — 1450 м².")
     mk("C10", "contract", "Субподряд: монтаж ограждающих конструкций, логистический склад", -400,
        number="СП-03/2025", counterparty="ТОО «Алатау Строй Инвест»", construction_object=o5,
        contract_type="subcontract", amount=D("63000000"), paid=D("63000000"), valid_from=d(-400), valid_until=d(-120),
        guarantee_until=d(610), status="closed", responsible=A, signer=B, author=M, department=adm,
-       case=C["01-05/25"], keywords="склад, Караганда", summary="Работы выполнены и приняты, расчёты завершены.")
+       case=C["04-01/25"], keywords="склад, Караганда", summary="Работы выполнены и приняты, расчёты завершены.")
     docs["C9"].parent = docs["C1"]
     docs["C9"].contract = docs["C1"]
     docs["C9"].save()
@@ -240,7 +220,7 @@ def seed():
     # ========== Приказы ==========
     def order(key, num, title, day, sub, status, points, resp, obj=None, **kw):
         doc = mk(key, "order", title, day, number=num, subtype=sub, status=status, construction_object=obj,
-                 responsible=resp, signer=B, author=kw.pop("author", A), department=adm, case=C["01-01"],
+                 responsible=resp, signer=B, author=kw.pop("author", A), department=adm, case=C["01-03"],
                  template=T["TPL-ORD-OBJ" if obj else "TPL-ORD"],
                  summary=kw.pop("basis", "В целях организации работы компании") + ".\nПРИКАЗЫВАЮ:\n" +
                  "\n".join(f"{i}. {p}" for i, p in enumerate(points, 1)), **kw)
@@ -292,7 +272,7 @@ def seed():
     inc_n = [151]
 
     def incoming(key, sender, sub, title, day, status, resp, due=None, obj=None, contract=None, sn="", res="",
-                 channel="email", summary="", case="01-02", **kw):
+                 channel="email", summary="", case="07-01", **kw):
         num = ""
         if status != "registering":
             num = f"ВХ-{today.year}-{inc_n[0]:04d}"
@@ -305,48 +285,48 @@ def seed():
 
     incoming("I10", "АО «Народный Банк Казахстана»", "Справка", "Справка об отсутствии картотеки по счетам", -40,
              "archived", B, sn="12-08/5531", summary="Справка по запросу компании для участия в тендере.",
-             channel="edo", case="04-02")
+             channel="edo", case="03-04")
     incoming("I11", "Департамент государственных доходов по г. Астане", "Уведомление",
              "Уведомление о предоставлении пояснений по декларации по НДС за III квартал", -20, "executed", B,
              due=d(-8), sn="МКД-08-2/4417", summary="Предоставить пояснения в течение 10 рабочих дней.",
-             res=f"{B.full_name}: подготовить пояснения с бухгалтером на аутсорсе.", channel="edo", case="04-02",
+             res=f"{B.full_name}: подготовить пояснения с бухгалтером на аутсорсе.", channel="edo", case="03-04",
              priority="high")
     incoming("I8", "ГУ «Управление архитектурно-строительного контроля г. Астаны»", "Предписание",
              "Предписание об устранении замечаний по исполнительной документации", -16, "executed", M, due=d(-2),
              obj=o1, sn="05-17/1123", res=f"{M.full_name}: устранить замечания, ответ — за подписью директора.",
-             channel="hand", case="02-03", priority="high",
+             channel="hand", case="07-01", priority="high",
              summary="Отсутствуют акты скрытых работ на армирование перегородок 4–6 этажей, секция 1.")
     incoming("I7", "ТОО «Газоблок Астана»", "Уведомление", "Уведомление о задержке отгрузки газоблока D500 на 5 дней",
-             -11, "executed", H, due=d(-8), obj=o1, contract=docs["C6"], sn="214", case="02-03",
+             -11, "executed", H, due=d(-8), obj=o1, contract=docs["C6"], sn="214", case="07-01",
              res=f"{H.full_name}: потребовать отгрузку по графику, {R.full_name}: скорректировать план кладки.",
              summary="Задержка из-за ремонта автоклава. Отгрузка 80 м³ переносится на 5 дней.")
     incoming("I4", "ГУ «Управление образования г. Шымкент»", "Письмо",
              "О передаче строительной площадки под школу на 600 мест", -9, "execution", A, due=d(10), obj=o3,
-             sn="02-11/3390", channel="post", case="01-02",
+             sn="02-11/3390", channel="post", case="07-01",
              res=f"{A.full_name}: подготовить состав техники и персонала, согласовать дату передачи площадки.",
              summary="Площадка будет передана по акту после подписания договора генподряда.")
     incoming("I1", "ТОО «Астана Курылыс Груп»", "Претензия",
              "Претензия о нарушении сроков кладки перегородок, секция 2", -5, "execution", M, due=d(-1), obj=o1,
-             contract=docs["C1"], sn="1187/АКГ", case="02-03", priority="urgent",
+             contract=docs["C1"], sn="1187/АКГ", case="07-01", priority="urgent",
              res=f"{A.full_name}, {M.full_name}: подготовить ответ с графиком восстановления темпа. Срок — "
                  f"{d(-1):%d.%m}.",
              summary="Генподрядчик сообщает об отставании от графика на 6 дней на 7–9 этажах секции 2 и требует "
                      "представить график восстановления темпа.", keywords="претензия, сроки, кладка")
     incoming("I5", "ТОО «Central Asia Cement»", "Уведомление", "Об изменении цен на цемент М400 с 1 декабря", -4,
-             "registered", H, due=d(6), contract=docs["C4"], sn="ЦЕМ-447", case="04-02",
+             "registered", H, due=d(6), contract=docs["C4"], sn="ЦЕМ-447", case="03-04",
              summary="Цена на цемент М400 увеличивается на 6% с 1 декабря.")
     incoming("I3", "ТОО «Алатау Строй Инвест»", "Уведомление", "Уведомление о приёмке этажей 5–7 по отделке", -3,
-             "execution", M, due=d(2), obj=o2, contract=docs["C2"], sn="АСИ-902", case="02-03",
+             "execution", M, due=d(2), obj=o2, contract=docs["C2"], sn="АСИ-902", case="07-01",
              res=f"{M.full_name}: организовать приёмку с представителем заказчика.",
              summary="Заказчик готов принять этажи 5–7 в четверг в 10:00.")
     incoming("I2", "ТОО «Атлант Девелопмент»", "Письмо", "О согласовании фасадных решений Nexpo Global", -25,
-             "execution", A, due=d(5), obj=o4, sn="АД-77/2", case="02-03",
+             "execution", A, due=d(5), obj=o4, sn="АД-77/2", case="07-01",
              res=f"{A.full_name}: подготовить два варианта фасада с расчётом стоимости.",
              summary="Работы на объекте приостановлены до согласования фасада. Заказчик просит варианты.")
     incoming("I6", "ТОО «КазМеталл Снаб»", "Акт сверки", "Акт сверки взаиморасчётов за III квартал", -30, "executed",
-             H, contract=docs["C5"], sn="КМС-1550", case="04-02", summary="Задолженности нет.")
+             H, contract=docs["C5"], sn="КМС-1550", case="03-04", summary="Задолженности нет.")
     incoming("I9", "ТОО «Астана Курылыс Груп»", "Письмо", "График производства работ на декабрь", -1, "registering",
-             M, due=d(4), obj=o1, contract=docs["C1"], sn="1203/АКГ", case="02-03",
+             M, due=d(4), obj=o1, contract=docs["C1"], sn="1203/АКГ", case="07-01",
              summary="Направляем график работ на декабрь для согласования.")
     J["incoming"].counter = inc_n[0] - 1
     J["incoming"].save()
@@ -357,37 +337,37 @@ def seed():
         ("X6", -42, T["BLANK-MAIN"], "АО «Народный Банк Казахстана», Астанинский региональный филиал",
          "Запрос справки об отсутствии картотеки", "Просим выдать справку об отсутствии картотеки к счетам "
          f"ТОО «Paramount Buildings» (ИИК KZ27601A871002925661) для участия в тендере.", "none", None, None,
-         "edo", "archived", "04-02", A),
+         "edo", "archived", "07-02", A),
         ("X2", -20, T["BLANK-MAIN"], "Директору ТОО «Атлант Девелопмент»",
          "О сроках возобновления работ на Nexpo Global",
          "Сообщаем, что работы на объекте Nexpo Global приостановлены до согласования фасадных решений.\n"
          "Возобновление работ возможно в течение 5 рабочих дней после получения согласованного варианта фасада.\n"
-         "Бригады и материалы для продолжения работ зарезервированы.", "both", o4, None, "email", "closed", "02-03",
+         "Бригады и материалы для продолжения работ зарезервированы.", "both", o4, None, "email", "closed", "07-02",
          A),
         ("X7", -18, T["BLANK-MAIN"], "Директору ТОО «КазМеталл Снаб»", "Гарантийное письмо об оплате арматуры",
          "ТОО «Paramount Buildings» гарантирует оплату поставленной арматуры Ø12 по счёту № 1520 на сумму "
          "6 900 000 тенге в срок до конца текущего месяца.\nПросим отгрузить оставшиеся 20 т без предоплаты.",
-         "both", o1, "C5", "email", "closed", "04-02", H),
+         "both", o1, "C5", "email", "closed", "07-02", H),
         ("X8", -12, T["BLANK-MAIN"], "Руководителю ДГД по г. Астане",
          "Пояснения по декларации по НДС за III квартал",
          "В ответ на уведомление сообщаем, что расхождение вызвано счётом-фактурой поставщика, выписанным в "
          "следующем периоде.\nКопии подтверждающих документов прилагаем.", "both", None, None, "edo", "closed",
-         "04-02", B),
+         "07-02", B),
         ("X3", -10, T["BLANK-MAIN"], "Директору ТОО «Газоблок Астана»",
          "Требование об отгрузке газоблока D500 по графику",
          "Задержка отгрузки газоблока D500 приводит к простою бригад на Atlant.\n"
          "Просим отгрузить 80 м³ не позднее трёх дней с даты письма. В противном случае будем вынуждены применить "
-         "штрафные санкции по п. 7.2 договора Д-2026-013.", "both", o1, "C6", "email", "sent", "02-03", H),
+         "штрафные санкции по п. 7.2 договора Д-2026-013.", "both", o1, "C6", "email", "sent", "07-02", H),
         ("X5", -8, T["BLANK-MAIN"], "Руководителю ГУ «Управление архитектурно-строительного контроля г. Астаны»",
          "Об устранении замечаний по исполнительной документации",
          "Сообщаем, что замечания по предписанию устранены: акты скрытых работ на армирование перегородок 4–6 "
          "этажей секции 1 оформлены и подписаны технадзором.\nКопии актов прилагаем.", "both", o1, None, "hand",
-         "closed", "02-03", M),
+         "closed", "07-02", M),
         ("X4", -2, T["BLANK-MAIN"], "Коммерческому директору ТОО «Central Asia Cement»",
          "Заявка на поставку цемента М400 на декабрь",
          "Просим поставить на объект Atlant цемент М400 — 60 т по графику:\n"
          "— 20 т в первую неделю декабря;\n— 20 т во вторую неделю;\n— 20 т в третью неделю.\n"
-         "Оплата — по договору Д-2026-011.", "seal", o1, "C4", "email", "sent", "04-02", H),
+         "Оплата — по договору Д-2026-011.", "seal", o1, "C4", "email", "sent", "07-02", H),
     ]
     parents = {"X3": "I7", "X5": "I8", "X8": "I11", "X6": None}
     for key, day, tpl, to, subj, body, mode, obj, con, channel, status, case, author in outs:
@@ -395,7 +375,7 @@ def seed():
                            seal=S["seal"], obj=obj, contract=docs.get(con) if con else None,
                            parent=docs.get(parents.get(key) or ""), author=author, when=d(day), channel=channel,
                            status=status, attachments=["Копии подтверждающих документов"] if key in ("X5", "X8")
-                           else ())
+                           else (), case=C[case])
         doc.case = C[case]
         doc.doc_date = doc.reg_date = d(day)
         doc.sent_at = d(day) if status in ("sent", "closed", "archived") else None
@@ -410,7 +390,7 @@ def seed():
     def draft_letter(key, day, to, subj, body, status, author, obj=None, parent=None, due=None):
         doc = mk(key, "outgoing", subj, day, counterparty=to, status=status, author=author, responsible=author,
                  signer=B, construction_object=obj, parent=docs.get(parent) if parent else None, due_date=due,
-                 summary=body, channel="email", template=T["BLANK-MAIN"], case=C["02-03"], department=pto)
+                 summary=body, channel="email", template=T["BLANK-MAIN"], case=C["07-02"], department=pto)
         content = pdf.letter_pdf(company, "", f"{d(day):%d.%m.%Y}", to, subj, body.split("\n"), "Директор",
                                  short(B), executor=author.full_name)
         doc.file.save(f"proekt-{doc.pk}.pdf", ContentFile(content), save=True)
@@ -430,7 +410,7 @@ def seed():
                  "Направляем состав техники и персонала для подготовительного периода.", "draft", A, o3, "I4")
 
     # ========== Внутренние ==========
-    def internal(key, num, title, day, sub, status, author, resp, obj=None, summary="", case="01-04", **kw):
+    def internal(key, num, title, day, sub, status, author, resp, obj=None, summary="", case="01-07", **kw):
         return mk(key, "internal", title, day, number=num, subtype=sub, status=status, author=author,
                   responsible=resp, construction_object=obj, summary=summary, case=C[case],
                   department=author.department, **kw)
@@ -438,7 +418,7 @@ def seed():
     internal("N1", "ВН-2026-041", "Протокол совещания по графику работ Atlant", -7, "Протокол совещания",
              "execution", A, A, o1, "Присутствовали: Балтаев Н. Ш., Абдужаббаров М. Х., Мадениет Ә. Н., Равшанов О. А., "
              "Истилевов Х. А.\nРешили: увеличить бригаду на 7–9 этажах, обеспечить поставку газоблока, "
-             "ежедневно докладывать о выработке.", case="01-06", template=T["TPL-PROT"], due_date=d(3))
+             "ежедневно докладывать о выработке.", case="01-07", template=T["TPL-PROT"], due_date=d(3))
     internal("N2", "ВН-2026-040", "Служебная записка о потребности в автокране на декабрь", -8, "Служебная записка",
              "execution", R, A, o1, "Для подачи газоблока на 10–12 этажи нужен автокран 25 т: 12 смен в декабре.",
              template=T["TPL-SZ"], due_date=d(1))
@@ -457,7 +437,7 @@ def seed():
     # ========== Акты ==========
     act_n = [1]
 
-    def act(key, title, day, status, cp, contract, obj, amount, resp, case="02-02"):
+    def act(key, title, day, status, cp, contract, obj, amount, resp, case="05-07"):
         num = f"АКТ-{today.year}-{act_n[0]:03d}"
         act_n[0] += 1
         return mk(key, "act", title, day, number=num, status=status, counterparty=cp, contract=contract,
@@ -465,13 +445,13 @@ def seed():
                   department=resp.department, signer=B, template=T["TPL-KS2"] if "КС-2" in title else None)
 
     act("A4", "Акт передачи исполнительной документации, логистический склад", -116, "archived",
-        "ТОО «Алатау Строй Инвест»", docs["C10"], o5, None, M, case="02-01")
+        "ТОО «Алатау Строй Инвест»", docs["C10"], o5, None, M, case="05-06")
     act("A1", "Акт выполненных работ КС-2 № 7 за октябрь, Atlant", -20, "signed",
         "ТОО «Астана Курылыс Груп»", docs["C1"], o1, D("18400000"), M)
     act("A2", "Акт выполненных работ КС-2 № 3 за октябрь, Daryn", -19, "signed",
         "ТОО «Алатау Строй Инвест»", docs["C2"], o2, D("5000000"), M)
     act("A3", "Акт приёмки газоблока D500 по накладной № 4471", -6, "registered", "ТОО «Газоблок Астана»", docs["C6"],
-        o1, D("2120000"), H, case="04-02")
+        o1, D("2120000"), H, case="04-03")
     J["custom"].counter = act_n[0] - 1
     J["custom"].save()
 

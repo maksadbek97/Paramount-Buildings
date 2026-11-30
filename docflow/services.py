@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from staff.models import Employee
 
-from .models import Approval, ArchiveRecord, DocEvent, Document, Journal, Seal
+from .models import Approval, ArchiveRecord, CaseFile, DocEvent, Document, Journal, Seal
 
 JOURNAL_FOR = {"incoming": "incoming", "outgoing": "outgoing", "order": "order", "contract": "contract",
                "internal": "internal"}
@@ -41,20 +41,25 @@ def log(doc, kind, text, user=None, old="", new="", reason="", by=None):
 
 
 def register(doc, user=None):
-    """Присвоить номер по журналу и дату регистрации. Номер уже был — не меняем."""
+    """Регистрация по номенклатуре: документ подшивается в дело, номер — индекс дела и номер по журналу
+    (07-02/ИСХ-2026-0001), дата регистрации — сегодня. Номер уже был — не меняем."""
     if doc.number:
         if not doc.reg_date:
             doc.reg_date = date.today()
         return doc.number
+    case = doc.case or CaseFile.default_for(doc.kind, doc.contract_type)
+    if not case:
+        raise ActionError("Выберите дело по номенклатуре — без него документ не регистрируется.")
     journal = doc.journal or Journal.objects.filter(kind=JOURNAL_FOR.get(doc.kind, "custom"), is_active=True).first()
     if not journal:
         raise ActionError("Нет журнала регистрации для этого типа документа.")
     with transaction.atomic():
-        doc.journal = journal
-        doc.number = journal.next_number()
+        doc.journal, doc.case = journal, case
+        doc.number = journal.with_case(journal.next_number(), case)
         doc.reg_date = date.today()
-        doc.save(update_fields=["journal", "number", "reg_date"])
-    log(doc, "register", f"Зарегистрирован в журнале «{journal}» под № {doc.number}", user, new=doc.number)
+        doc.save(update_fields=["journal", "case", "number", "reg_date"])
+    log(doc, "register", f"Зарегистрирован в журнале «{journal}» под № {doc.number}, дело {case.index} "
+        f"«{case.title}»", user, new=doc.number)
     return doc.number
 
 
@@ -63,7 +68,7 @@ def blank_journal():
     j = Journal.objects.filter(kind="blank").first()
     if not j:
         j = Journal.objects.create(name="Журнал фирменных бланков", kind="blank", digits=6, use_year=False,
-                                   reset_yearly=False)
+                                   reset_yearly=False, case_index=False)
     return j
 
 
@@ -186,7 +191,7 @@ def apply_action(doc, code, user, reason=""):
         return f"Документ подписан и зарегистрирован под № {doc.number}."
 
     if code == "register":
-        missing = [m for m in doc.missing if m != "дело"]
+        missing = [m for m in doc.missing if m != "дело"]  # дело подставится по номенклатуре
         if missing:
             raise ActionError("Перед регистрацией заполните: " + ", ".join(missing) + ".")
         register(doc, user)
