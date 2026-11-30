@@ -116,13 +116,16 @@ document.addEventListener('click', function (e) {
 })();
 </script>
 <script src="{% asset 'objects.js' %}" defer></script>
+{% if DEMO %}<template id="pbIcons">{% for i, _ in "inbox:,send:,stamp:,contract:,clipboard:,file:,edit:,folder:,table:,layers:,clock:,x:,download:"|pairs %}<i data-i="{{ i }}">{% icon i 16 %}</i>{% endfor %}</template>
+<script src="{% asset 'docstore.js' %}" defer></script>{% endif %}
 <script src="{% asset 'docflow.js' %}" defer></script>
 {% if DEMO %}<script>
-document.querySelectorAll('form[method=post]:not([data-local])').forEach(function (f) {
+// «Документы» сохраняют все правки в браузере (static/docstore.js), «Финансы» — в static/fingrid.js.
+if (location.pathname.indexOf('/documents/') < 0) document.querySelectorAll('form[method=post]:not([data-local])').forEach(function (f) {
   f.addEventListener('submit', function (e) {
     e.preventDefault();
     var t = document.createElement('div'); t.className = 'toast';
-    t.textContent = /logout/.test(f.getAttribute('action')) ? 'На сайте по ссылке вход и выход не нужны.' : 'На сайте по ссылке эта форма не сохраняет запись. В «Финансах» все правки сохраняются.';
+    t.textContent = /logout/.test(f.getAttribute('action')) ? 'На сайте по ссылке вход и выход не нужны.' : 'На сайте по ссылке эта форма не сохраняет запись. В «Документах» и «Финансах» все правки сохраняются.';
     document.querySelector('main').prepend(t); window.scrollTo({top: 0, behavior: 'smooth'});
   });
 });

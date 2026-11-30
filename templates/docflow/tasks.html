@@ -13,7 +13,7 @@
 <div class="df-board">
   {% for c in board %}<section class="df-col">
     <header><b>{{ c.label }}</b><span>{{ c.items|length }}</span></header>
-    {% for t in c.items %}<article class="df-task{% if t.overdue %} late{% endif %}" data-who="{{ t.assignee_id }}" data-q="{{ t.title|lower }} {{ t.number|lower }} {{ t.assignee.full_name|lower }} {{ t.document.title|lower }}">
+    {% for t in c.items %}<article class="df-task{% if t.overdue %} late{% endif %}" data-task="{{ t.pk }}" data-st="{{ t.status }}" data-who="{{ t.assignee_id }}" data-q="{{ t.title|lower }} {{ t.number|lower }} {{ t.assignee.full_name|lower }} {{ t.document.title|lower }}">
       <div class="df-task-h"><small>{{ t.number }}</small>{% if t.priority == 'high' or t.priority == 'urgent' %}<span class="dst t-bad">{{ t.get_priority_display }}</span>{% endif %}{% if t.status == 'rework' %}<span class="dst t-bad">на доработке</span>{% elif t.status == 'accepted' %}<span class="dst t-blue">принято</span>{% endif %}</div>
       <b>{{ t.title }}</b>
       {% if t.document %}<a class="df-src" href="{% url 'docflow_detail' t.document_id %}">{% icon 'file' 13 %} {% firstof t.document.number t.document.uid %} · {{ t.document.title|truncatechars:48 }}</a>{% endif %}
