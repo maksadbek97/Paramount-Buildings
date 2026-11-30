@@ -223,6 +223,30 @@ class BlankTests(TestCase):
         self.assertEqual(points, ["Первое.", "Второе."])
         self.assertEqual(order_text("Только пункт"), ("", ["Только пункт"]))
 
+    def test_letter_bold_markup_spacing_and_margins(self):
+        import io
+        import re
+        import zipfile
+        from .blank_docx import letter_docx
+        from .pdf import bold_words, layout
+        self.assertEqual(bold_words("до **14 декабря** включительно"),
+                         [("до", False), ("14", True), ("декабря", True), ("включительно", False)])
+        lines = layout(bold_words("а б в г д"), lambda w, b: 10, 5, 40)
+        self.assertEqual([len(r) for _, r, _ in lines], [3, 2])  # по ширине: последняя строка не растягивается
+        self.assertEqual([j for _, _, j in lines], [True, False])
+        data = letter_docx(self.letter_blank, number="07-02/ИСХ-2026-0001", date_text="29.11.2026", addressee="А",
+                           subject="Тема", paragraphs=["Срок **не позднее 14 декабря** 2026 года."])
+        z = zipfile.ZipFile(io.BytesIO(data))
+        xml = z.read("word/document.xml").decode()
+        self.assertNotIn("**", xml)
+        self.assertIn('<w:b/><w:bCs/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>'
+                      '<w:t xml:space="preserve">не позднее 14 декабря</w:t>', xml)
+        texts = re.findall(r"<w:p>(.*?)</w:p>", xml)
+        i = next(k for k, t in enumerate(texts) if ">Тема<" in t)
+        self.assertNotIn("<w:t", texts[i + 1])  # после темы — пустая строка
+        header = z.read("word/header2.xml").decode()
+        self.assertIn('from="-42.55pt,141.5pt" to="467.75pt,141.5pt"', header)  # линия по полям текста
+
     def test_letter_docx_keeps_blank_header(self):
         import io
         import zipfile
