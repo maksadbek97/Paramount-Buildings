@@ -169,6 +169,22 @@ class DocflowTests(TestCase):
         self.assertIn(doc.number, journal)
         self.assertIn("Переписка с государственными органами", journal)  # заголовок дела в подсказке
 
+    def test_letter_case_follows_letter_type_and_addressee_optional(self):
+        self.client.post(reverse("docflow_letter"), {
+            "template": self.tpl.pk, "subject": "О нарушении сроков", "letter_type": "Претензия",
+            "body": "Текст.", "sign_mode": "none"})
+        doc = Document.objects.get(kind="outgoing")  # без адресата и без выбора дела
+        self.assertEqual(doc.case.index, "04-04")
+        self.assertTrue(doc.number.startswith("04-04/ИСХ-"), doc.number)
+        self.assertEqual(doc.counterparty, "")
+        self.assertNotIn("адресат", doc.missing)
+        self.assertEqual(CaseFile.for_letter_type("Гарантийное письмо").index, "07-02")
+        self.assertEqual(CaseFile.for_letter_type("Запрос").index, "07-04")
+        self.assertEqual(CaseFile.for_letter_type("Письмо в государственный орган").index, "07-03")
+        self.assertEqual(CaseFile.for_letter_type("что-то другое").index, "07-02")
+        page = self.client.get(reverse("docflow_letter")).content.decode()
+        self.assertIn('data-case="04-04"', page)
+
     def test_document_form_defaults_case(self):
         r = self.client.get(reverse("docflow_new", args=["outgoing"]))
         default = CaseFile.default_for("outgoing")
@@ -244,6 +260,7 @@ class BlankTests(TestCase):
         texts = re.findall(r"<w:p>(.*?)</w:p>", xml)
         i = next(k for k, t in enumerate(texts) if ">Тема<" in t)
         self.assertNotIn("<w:t", texts[i + 1])  # после темы — пустая строка
+        self.assertIn('<w:jc w:val="center"/>', texts[i])  # тема по центру
         header = z.read("word/header2.xml").decode()
         self.assertIn('from="-42.55pt,141.5pt" to="467.75pt,141.5pt"', header)  # линия по полям текста
 

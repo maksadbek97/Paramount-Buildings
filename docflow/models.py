@@ -120,16 +120,26 @@ class CaseFile(models.Model):
         return section_name(self.index)
 
     @classmethod
-    def default_for(cls, kind, contract_type="", year=None):
-        """Дело номенклатуры по умолчанию для типа документа (входящее → 07-01, исходящее → 07-02…)."""
-        from .nomenclature import default_index
-        index = default_index(kind, contract_type)
-        if not index:
-            return None
+    def by_index(cls, index, year=None):
+        """Действующее дело с этим индексом: этого года, иначе последнего."""
         qs = cls.objects.filter(index=index).exclude(status="archived")
         year = year or date.today().year
         return qs.filter(year=year).first() or qs.filter(year__lte=year).order_by("-year").first() or \
             qs.order_by("year").first()
+
+    @classmethod
+    def for_letter_type(cls, letter_type):
+        """Дело для вида исходящего письма (Претензия -> 04-04, Запрос -> 07-04 …)."""
+        from .nomenclature import LETTER_TYPES
+        index = dict(LETTER_TYPES).get((letter_type or "").strip())
+        return cls.by_index(index) if index else cls.default_for("outgoing")
+
+    @classmethod
+    def default_for(cls, kind, contract_type="", year=None):
+        """Дело номенклатуры по умолчанию для типа документа (входящее → 07-01, исходящее → 07-02…)."""
+        from .nomenclature import default_index
+        index = default_index(kind, contract_type)
+        return cls.by_index(index, year) if index else None
 
 
 class Template(models.Model):
@@ -432,8 +442,6 @@ class Document(models.Model):
             need.append("файл")
         if self.kind == "incoming" and not self.counterparty:
             need.append("отправитель")
-        if self.kind == "outgoing" and not self.counterparty:
-            need.append("адресат")
         if self.kind == "contract" and (not self.counterparty or not self.amount):
             need.append("реквизиты договора")
         if not self.case_id and self.status not in {"draft", "cancelled"}:

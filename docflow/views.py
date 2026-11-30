@@ -523,6 +523,7 @@ def _generator_ctx(request):
         "next_number": out_j.example_for(out_case) if out_j else "",
         "cases_list": CaseFile.objects.exclude(status="archived").order_by("index", "-year"),
         "out_case": out_case,
+        "letter_types": [(t, idx) for t, idx in nomenclature.LETTER_TYPES],
         "sign_choices": SIGN_CHOICES, "can_sign": services.can_sign(request.user),
         "can_seal": request.user.is_superuser or request.user.has_perm("docflow.use_seal"),
         "sample": last, "me": services.employee_of(request.user),
@@ -722,7 +723,7 @@ def letter(request):
         tpl = Template.objects.filter(pk=p.get("template") or 0, is_letterhead=True, category="letter").first()
         if not tpl:
             errors.append("Выберите фирменный бланк.")
-        for field, label in (("addressee", "адресата"), ("subject", "тему"), ("body", "текст письма")):
+        for field, label in (("subject", "тему"), ("body", "текст письма")):  # адресат — необязательно
             if not p.get(field, "").strip():
                 errors.append(f"Укажите {label}.")
         sign_mode = p.get("sign_mode", "")
@@ -738,7 +739,7 @@ def letter(request):
             return render(request, "docflow/letter.html", {**ctx, "tab": "letters", "tabs": TABS, "post": p})
         signer = Employee.objects.filter(pk=p.get("signer") or 0).first() or ctx["director"]
         doc = build_letter(
-            ctx["company"], template=tpl, addressee=p["addressee"].strip(), subject=p["subject"].strip(),
+            ctx["company"], template=tpl, addressee=p.get("addressee", "").strip(), subject=p["subject"].strip(),
             body=p["body"], signer=signer, sign_mode=sign_mode,
             seal=Seal.objects.filter(pk=p.get("seal") or 0).first(),
             obj=ConstructionObject.objects.filter(pk=p.get("object") or 0).first(),
@@ -746,7 +747,8 @@ def letter(request):
             parent=Document.objects.filter(pk=p.get("parent") or 0).first(),
             attachments=[a.strip() for a in p.get("attachments", "").split("\n") if a.strip()],
             author=services.employee_of(request.user), user=request.user,
-            case=CaseFile.objects.filter(pk=p.get("case") or 0).exclude(status="archived").first())
+            case=CaseFile.objects.filter(pk=p.get("case") or 0).exclude(status="archived").first()
+            or CaseFile.for_letter_type(p.get("letter_type")))
         messages.success(request, f"Письмо сформировано и зарегистрировано: № {doc.number} от {doc.reg_date:%d.%m.%Y}")
         return redirect(reverse("docflow_detail", args=[doc.pk]) + "?done=1")
     return render(request, "docflow/letter.html", {**ctx, "tab": "letters", "tabs": TABS})

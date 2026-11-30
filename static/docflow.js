@@ -245,7 +245,6 @@
   function problems(upTo) {
     var p = [];
     if (upTo >= 1 && !tpl()) p.push('Выберите фирменный бланк.');
-    if (upTo >= 2 && !val('addressee').trim()) p.push('Укажите адресата.');
     if (upTo >= 3 && !val('subject').trim()) p.push('Укажите тему письма.');
     if (upTo >= 3 && !val('body').trim()) p.push('Напишите текст письма.');
     if (upTo >= 5 && !val('sign_mode')) p.push('Ответьте на вопрос «Добавить подпись и печать на документ?».');
@@ -282,8 +281,16 @@
       ta.value = ta.value.slice(0, s) + ins + ta.value.slice(s); ta.focus(); render();
     });
   });
-  var caseSel = $('#gCase');  // дело по номенклатуре: его индекс — начало регистрационного номера
-  if (caseSel) caseSel.addEventListener('change', function () {
+  var caseSel = $('#gCase'), typeSel = $('#gType'), caseAuto = true;  // дело: его индекс — начало номера
+  if (caseSel && typeSel) typeSel.addEventListener('change', function () { // вид письма -> дело и номер сами
+    var idx = typeSel.options[typeSel.selectedIndex].dataset.case;
+    if (!caseAuto || !idx) return;
+    for (var i = 0; i < caseSel.options.length; i++) {
+      if (caseSel.options[i].dataset.index === idx) { caseSel.selectedIndex = i; caseSel.dispatchEvent(new Event('change')); break; }
+    }
+  });
+  if (caseSel) caseSel.addEventListener('change', function (e) {
+    if (e.isTrusted) caseAuto = false; // выбрали вручную — больше не меняем по виду письма
     var idx = caseSel.options[caseSel.selectedIndex].dataset.index, num = paper.dataset.number || '';
     var rest = num.indexOf('/') > -1 ? num.slice(num.indexOf('/') + 1) : num;
     if (idx && rest) paper.dataset.number = idx + '/' + rest;
