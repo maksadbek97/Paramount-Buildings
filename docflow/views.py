@@ -16,7 +16,7 @@ from core.views import form_page
 from objects.models import ConstructionObject
 from staff.models import Employee
 
-from . import blank_docx, forms, pdf, services
+from . import blank_docx, forms, nomenclature, pdf, services
 from .models import (Approval, ArchiveRecord, CaseFile, DocEvent, DocTask, Document, DocumentFile, Journal, Seal,
                      SealUsage, Template)
 
@@ -234,13 +234,14 @@ def tasks(request):
 
 @login_required
 def cases(request):
-    cs = list(CaseFile.objects.select_related("department", "responsible").annotate(n=Count("documents")))
+    cs = list(CaseFile.objects.select_related("department", "responsible").annotate(n=Count("documents"))
+              .order_by("index", "-year"))
     groups = {}
     for c in cs:
-        groups.setdefault(c.index.split("-")[0], {"dep": c.department, "items": []})["items"].append(c)
+        groups.setdefault(c.section, {"name": c.section_name, "items": []})["items"].append(c)
     return _page(request, "cases", "docflow/cases.html", {
         "groups": [{"code": k, **v} for k, v in sorted(groups.items())], "total": len(cs),
-        "year": date.today().year, "docs_in": sum(c.n for c in cs),
+        "year": date.today().year, "docs_in": sum(c.n for c in cs), "nom": nomenclature,
         "no_case": Document.objects.filter(case__isnull=True).exclude(status__in=["draft", "cancelled"]).count()})
 
 
@@ -258,7 +259,7 @@ def journals(request):
 def journal_detail(request, pk):
     j = get_object_or_404(Journal, pk=pk)
     docs = Document.objects.exclude(blank_number="") if j.kind == "blank" else j.documents.exclude(number="")
-    entries = docs.select_related("responsible", "author", "signer", "construction_object").order_by(
+    entries = docs.select_related("responsible", "author", "signer", "construction_object", "case").order_by(
         "-blank_number" if j.kind == "blank" else "-reg_date", "-id")
     return _page(request, "journals", "docflow/journal_detail.html", {"j": j, "entries": entries,
                                                                       "journals": Journal.objects.all()})
@@ -505,6 +506,7 @@ SIGN_CHOICES = [("both", "Да, подпись и печать"), ("sign", "То
 def _generator_ctx(request):
     company = Company.get()
     out_j = Journal.objects.filter(kind="outgoing", is_active=True).first()
+    out_case = CaseFile.default_for("outgoing")
     director = company.director
     signers = [e for e in Employee.objects.filter(is_active=True, in_staff=True, position__name__in=[
         "Директор", "Заместитель директора"]).select_related("position")]
@@ -518,7 +520,9 @@ def _generator_ctx(request):
         "contracts_list": Document.objects.filter(kind="contract").exclude(status="cancelled"),
         "incoming_list": Document.objects.filter(kind="incoming").order_by("-doc_date")[:20],
         "addressees": sorted(set(Document.objects.exclude(counterparty="").values_list("counterparty", flat=True))),
-        "next_number": out_j.example if out_j else "",
+        "next_number": out_j.example_for(out_case) if out_j else "",
+        "cases_list": CaseFile.objects.exclude(status="archived").order_by("index", "-year"),
+        "out_case": out_case,
         "sign_choices": SIGN_CHOICES, "can_sign": services.can_sign(request.user),
         "can_seal": request.user.is_superuser or request.user.has_perm("docflow.use_seal"),
         "sample": last, "me": services.employee_of(request.user),
@@ -602,7 +606,7 @@ def blank_data(company, kind, user=None):
     data["seal_default"] = main_seal.image.url if main_seal else ""
     if kind == "order":
         j = Journal.objects.filter(kind="order", is_active=True).first()
-        data["number"] = j.example if j else ""
+        data["number"] = j.example_for(CaseFile.default_for("order")) if j else ""
         tpl = order_blank()
         data["docx"] = tpl.file.url if tpl and tpl.file and tpl.is_docx else ""
         data["director"] = order_signer(company.director)
@@ -646,7 +650,8 @@ def build_order_files(doc, template, author=None, user=None):
 
 
 def build_letter(company, *, template, addressee, subject, body, signer, sign_mode, seal, obj=None, contract=None,
-                 parent=None, attachments=(), author=None, user=None, when=None, channel="email", status="registered"):
+                 parent=None, attachments=(), author=None, user=None, when=None, channel="email", status="registered",
+                 case=None):
     """Создаёт исходящее письмо: номер по журналу, PDF на бланке, запись в журнале, история и журнал печатей."""
     when = when or date.today()
     if sign_mode in ("sign", "both") and template.sign_rule == "none":
@@ -655,7 +660,7 @@ def build_letter(company, *, template, addressee, subject, body, signer, sign_mo
         kind="outgoing", direction="out", title=subject, doc_date=when, counterparty=addressee,
         construction_object=obj, contract=contract, parent=parent, author=author, responsible=author, signer=signer,
         summary=body, template=template, channel=channel, status="draft",
-        case=CaseFile.objects.filter(doc_types__icontains="исходящ").first(),
+        case=case or CaseFile.default_for("outgoing"),
         department=author.department if author else None)
     services.log(doc, "create", f"Создано в генераторе на бланке «{template.name}» v{template.version}", user,
                  by=None if user else (author.full_name if author else "система"))
@@ -740,7 +745,8 @@ def letter(request):
             contract=Document.objects.filter(pk=p.get("contract") or 0, kind="contract").first(),
             parent=Document.objects.filter(pk=p.get("parent") or 0).first(),
             attachments=[a.strip() for a in p.get("attachments", "").split("\n") if a.strip()],
-            author=services.employee_of(request.user), user=request.user)
+            author=services.employee_of(request.user), user=request.user,
+            case=CaseFile.objects.filter(pk=p.get("case") or 0).exclude(status="archived").first())
         messages.success(request, f"Письмо сформировано и зарегистрировано: № {doc.number} от {doc.reg_date:%d.%m.%Y}")
         return redirect(reverse("docflow_detail", args=[doc.pk]) + "?done=1")
     return render(request, "docflow/letter.html", {**ctx, "tab": "letters", "tabs": TABS})

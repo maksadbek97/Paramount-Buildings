@@ -282,6 +282,13 @@
       ta.value = ta.value.slice(0, s) + ins + ta.value.slice(s); ta.focus(); render();
     });
   });
+  var caseSel = $('#gCase');  // дело по номенклатуре: его индекс — начало регистрационного номера
+  if (caseSel) caseSel.addEventListener('change', function () {
+    var idx = caseSel.options[caseSel.selectedIndex].dataset.index, num = paper.dataset.number || '';
+    var rest = num.indexOf('/') > -1 ? num.slice(num.indexOf('/') + 1) : num;
+    if (idx && rest) paper.dataset.number = idx + '/' + rest;
+    document.querySelectorAll('[data-num]').forEach(function (el) { el.textContent = paper.dataset.number; });
+  });
   var par = $('#gPar');
   if (par) par.addEventListener('change', function () {
     var o = par.options[par.selectedIndex];

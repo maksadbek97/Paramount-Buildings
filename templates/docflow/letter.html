@@ -30,6 +30,7 @@
         <div class="field"><label for="gObj">Объект</label><select id="gObj" name="object"><option value="">Без объекта</option>{% for o in objects %}<option value="{{ o.pk }}">{{ o.name }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gCon">Договор</label><select id="gCon" name="contract"><option value="">Без договора</option>{% for c in contracts_list %}<option value="{{ c.pk }}">№ {% firstof c.number "—" %} · {{ c.counterparty|truncatechars:30 }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gPar">В ответ на входящее</label><select id="gPar" name="parent"><option value="">—</option>{% for d in incoming_list %}<option value="{{ d.pk }}" data-to="{{ d.counterparty }}" data-subj="{{ d.title }}">{% firstof d.number d.uid %} · {{ d.title|truncatechars:40 }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="gCase">Дело по номенклатуре<span class="req">*</span></label><select id="gCase" name="case" required>{% for c in cases_list %}<option value="{{ c.pk }}" data-index="{{ c.index }}" {% if post.case %}{% if post.case == c.pk|stringformat:'s' %}selected{% endif %}{% elif c.pk == out_case.pk %}selected{% endif %}>{{ c.index }} · {{ c.title|truncatechars:60 }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gSigner">Подписант</label><select id="gSigner" name="signer">{% for e in signers %}<option value="{{ e.pk }}" data-pos="{{ e.position }}" data-name="{{ e.full_name }}" {% if e.pk == director.pk %}selected{% endif %}>{{ e.full_name }} · {{ e.position }}</option>{% endfor %}</select></div>
       </div>
     </fieldset>
@@ -75,14 +76,14 @@
     <fieldset data-step="7" hidden>
       <legend>Шаг 7. Сформировать и зарегистрировать</legend>
       <ul class="df-check" id="gCheck"></ul>
-      <div class="obnote">{% icon 'table' 18 %}<span>Номер по журналу исходящих: <b>{{ next_number }}</b>, номер бланка: <b>{{ blank_data.blank_number }}</b> (предварительно). Номер расходуется только при успешной регистрации; запись в журнал появится сама.</span></div>
+      <div class="obnote">{% icon 'table' 18 %}<span>Номер по журналу исходящих (индекс дела / номер): <b data-num>{{ next_number }}</b>, номер бланка: <b>{{ blank_data.blank_number }}</b> (предварительно). Номер расходуется только при успешной регистрации; запись в журнал появится сама.</span></div>
       <button class="btn btn-primary btn-lg btn-block" type="submit" id="gGo">{% icon 'check' 20 %}Сформировать и зарегистрировать</button>
     </fieldset>
 
     <div class="df-success" id="gDone" hidden>
       <div class="df-done-ic big">{% icon 'check' 34 %}</div>
       <h2>Письмо сформировано и зарегистрировано</h2>
-      <p class="df-dn">№ <b id="gDoneNum">{{ next_number }}</b> от {{ today_text }}</p>
+      <p class="df-dn">№ <b id="gDoneNum" data-num>{{ next_number }}</b> от {{ today_text }}</p>
       <p class="muted" id="gDoneNote">Письмо собрано из вашего текста на выбранном бланке. В журнал оно не сохраняется.</p>
       <div class="df-done-grid">
         <a class="btn btn-primary" id="gPdf" href="#" download="Письмо {{ next_number }}.pdf">{% icon 'download' 18 %}Скачать PDF</a>

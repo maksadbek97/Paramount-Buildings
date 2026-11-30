@@ -9,7 +9,7 @@ from django.urls import reverse
 from company.models import Company
 from staff.models import Employee, Position
 
-from . import services
+from . import nomenclature, services
 from .models import ArchiveRecord, CaseFile, DocTask, Document, Journal, Seal, SealUsage, Template
 
 MEDIA = tempfile.mkdtemp()
@@ -65,7 +65,7 @@ class DocflowTests(TestCase):
             "body": "Первый абзац.\nВторой абзац.", "sign_mode": "both", "seal": self.seal.pk})
         doc = Document.objects.get(kind="outgoing")
         self.assertRedirects(r, reverse("docflow_detail", args=[doc.pk]) + "?done=1")
-        self.assertTrue(doc.number.startswith("ИСХ-"))
+        self.assertTrue(doc.number.startswith("07-02/ИСХ-"), doc.number)  # индекс дела / номер
         self.assertEqual(doc.status, "registered")
         self.assertTrue(doc.file.name.endswith(".pdf"))
         self.assertEqual(doc.journal, self.out)
@@ -117,6 +117,65 @@ class DocflowTests(TestCase):
         self.assertEqual(ArchiveRecord.objects.get(document=doc).case, self.case)
         doc.refresh_from_db()
         self.assertEqual(doc.status, "archived")
+
+    def test_nomenclature_is_loaded(self):
+        cases = CaseFile.objects.filter(year=nomenclature.YEAR).exclude(pk=self.case.pk)
+        self.assertEqual(cases.count(), len(nomenclature.CASES))
+        self.assertEqual({c.section for c in cases}, set(nomenclature.SECTIONS))
+        charter = cases.get(index="01-01")
+        self.assertEqual((charter.title, charter.retention, charter.retention_years, charter.note),
+                         ("Устав ТОО, изменения и дополнения", "Постоянно", 0, "Оригиналы"))
+        self.assertEqual(cases.get(index="03-04").retention, "По Перечню")
+        self.assertEqual(cases.get(index="05-02").note, "По объектам")
+        self.assertEqual(cases.get(index="07-02").section_name, "Переписка")
+        page = self.client.get(reverse("docflow_cases")).content.decode()
+        self.assertIn("08 · Архив и делопроизводство", page)
+        self.assertIn("Ограниченный доступ", page)
+
+    def test_every_document_is_registered_by_nomenclature(self):
+        doc = Document.objects.create(kind="incoming", title="Письмо", counterparty="ТОО", status="registering",
+                                      file="docflow/x.pdf")
+        services.apply_action(doc, "register", self.user)
+        doc.refresh_from_db()
+        self.assertEqual(doc.case.index, "07-01")  # дело по умолчанию для входящих
+        self.assertEqual(doc.number, f"07-01/ВХ-{date.today().year}-0001")
+        self.assertIn("дело 07-01", doc.events.get(kind="register").text)
+        # выбранное дело — его индекс в номере
+        claim = CaseFile.objects.get(index="04-04", year=nomenclature.YEAR)
+        doc2 = Document.objects.create(kind="incoming", title="Претензия", counterparty="ТОО", case=claim,
+                                       status="registering", file="docflow/y.pdf")
+        services.register(doc2, self.user)
+        self.assertEqual(doc2.number, f"04-04/ВХ-{date.today().year}-0002")
+        # без дела и без дела по умолчанию — не регистрируется
+        other = Document.objects.create(kind="other", title="Прочее")
+        with self.assertRaises(services.ActionError):
+            services.register(other, self.user)
+        # журнал без индекса дела — номер как раньше
+        Journal.objects.filter(pk=self.inc.pk).update(case_index=False)
+        doc3 = Document.objects.create(kind="incoming", title="Ещё", counterparty="ТОО", journal_id=self.inc.pk)
+        services.register(doc3, self.user)
+        self.assertEqual(doc3.number, f"ВХ-{date.today().year}-0003")
+        self.assertEqual(doc3.case.index, "07-01")
+
+    def test_letter_generator_files_into_chosen_case(self):
+        case = CaseFile.objects.get(index="07-03", year=nomenclature.YEAR)
+        self.client.post(reverse("docflow_letter"), {
+            "template": self.tpl.pk, "addressee": "Руководителю ДГД", "subject": "Пояснения",
+            "body": "Текст.", "sign_mode": "none", "case": case.pk})
+        doc = Document.objects.get(kind="outgoing")
+        self.assertEqual(doc.case, case)
+        self.assertTrue(doc.number.startswith("07-03/ИСХ-"), doc.number)
+        journal = self.client.get(reverse("docflow_journal", args=[self.out.pk])).content.decode()
+        self.assertIn(doc.number, journal)
+        self.assertIn("Переписка с государственными органами", journal)  # заголовок дела в подсказке
+
+    def test_document_form_defaults_case(self):
+        r = self.client.get(reverse("docflow_new", args=["outgoing"]))
+        default = CaseFile.default_for("outgoing")
+        self.assertEqual(default.index, "07-02")
+        self.assertEqual(r.context["form"].initial["case"], default.pk)
+        self.assertEqual(CaseFile.default_for("contract", "supply").index, "04-02")
+        self.assertEqual(CaseFile.default_for("order").index, "01-03")
 
     def test_task_postpone_needs_reason(self):
         t = DocTask.objects.create(title="Сделать", assignee=self.deputy, due=date.today())
@@ -348,7 +407,7 @@ class SamplesAndNumberingTests(TestCase):
         self.assertEqual(r.status_code, 302)
         doc = Document.objects.get(kind="outgoing")
         self.assertEqual(doc.blank_number, "000001")
-        self.assertTrue(doc.number.startswith("ИСХ-"))
+        self.assertTrue(doc.number.startswith("07-02/ИСХ-"), doc.number)  # индекс дела / номер
         docx = doc.files.get(name__endswith=".docx")
         z = zipfile.ZipFile(io.BytesIO(docx.file.read()))
         self.assertIn("word/media/pb-sign.png", z.namelist())
@@ -369,7 +428,8 @@ class SamplesAndNumberingTests(TestCase):
             "title": "Второй", "doc_date": "2026-11-22", "summary": "1. Пункт.", "priority": "normal",
             "signer": self.director.pk})
         first, second = Document.objects.filter(kind="order").order_by("pk")
-        self.assertEqual((first.number, second.number), ("1-ОД", "2-ОД"))
+        self.assertEqual((first.number, second.number), ("01-03/1-ОД", "01-03/2-ОД"))  # индекс дела / номер
+        self.assertEqual(first.case.index, "01-03")
         self.assertEqual((first.blank_number, second.blank_number), ("000001", "000002"))
         self.assertFalse(SealUsage.objects.filter(document=first).exists())  # до подписи образцов нет
         for code in ("to_approval", "approve", "sign"):  # маршрут: согласование -> подпись
