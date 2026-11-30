@@ -18,7 +18,8 @@
       <div class="fgrid">
         <div class="field wide"><span class="lbl">Фирменный бланк<span class="req">*</span></span>
           <div class="df-lhs">{% for t in letterheads %}<label class="df-lhopt"><input type="radio" name="template" value="{{ t.pk }}" data-rule="{{ t.sign_rule }}" data-code="{{ t.code|lower }}" data-name="{{ t.name }}" data-docx-src="{% if t.file and t.is_docx %}{{ t.file.url }}{% endif %}" {% if forloop.first %}checked{% endif %}><span class="df-lhmini df-lh-{{ t.code|lower }}"><i></i><i></i><i></i></span><span><b>{{ t.name }}</b><small>v{{ t.version }} · {{ t.get_sign_rule_display|lower }}</small></span></label>{% endfor %}</div></div>
-        <div class="field"><label for="gType">Тип письма</label><select id="gType" name="letter_type"><option>Деловое письмо</option><option>Ответ на входящее</option><option>Гарантийное письмо</option><option>Уведомление</option><option>Претензия</option><option>Запрос</option></select></div>
+        <div class="field"><label for="gType">Вид письма</label><select id="gType" name="letter_type">{% for t, idx in letter_types %}<option data-case="{{ idx }}" {% if post.letter_type == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="gCase">Дело по номенклатуре</label><select id="gCase" name="case">{% for c in cases_list %}<option value="{{ c.pk }}" data-index="{{ c.index }}" {% if post.case %}{% if post.case == c.pk|stringformat:'s' %}selected{% endif %}{% elif c.pk == out_case.pk %}selected{% endif %}>{{ c.index }} · {{ c.title|truncatechars:60 }}</option>{% endfor %}</select><small class="muted">Подбирается по виду письма, номер ставится сам. Можно выбрать другое дело.</small></div>
         <div class="field"><label>Компания</label><input value="{{ company.name }}" readonly></div>
       </div>
     </fieldset>
@@ -26,11 +27,10 @@
     <fieldset data-step="2" hidden>
       <legend>Шаг 2. Адресат и реквизиты</legend>
       <div class="fgrid">
-        <div class="field wide"><label for="gTo">Адресат (организация и должность)<span class="req">*</span></label><input id="gTo" name="addressee" list="gToList" required placeholder="Генеральному директору ТОО «Астана Курылыс Груп»" value="{{ post.addressee|default:'' }}"><datalist id="gToList">{% for a in addressees %}<option value="{{ a }}">{% endfor %}</datalist></div>
+        <div class="field wide"><label for="gTo">Адресат (организация и должность)</label><input id="gTo" name="addressee" list="gToList" placeholder="Генеральному директору ТОО «Астана Курылыс Груп»" value="{{ post.addressee|default:'' }}"><datalist id="gToList">{% for a in addressees %}<option value="{{ a }}">{% endfor %}</datalist></div>
         <div class="field"><label for="gObj">Объект</label><select id="gObj" name="object"><option value="">Без объекта</option>{% for o in objects %}<option value="{{ o.pk }}">{{ o.name }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gCon">Договор</label><select id="gCon" name="contract"><option value="">Без договора</option>{% for c in contracts_list %}<option value="{{ c.pk }}">№ {% firstof c.number "—" %} · {{ c.counterparty|truncatechars:30 }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gPar">В ответ на входящее</label><select id="gPar" name="parent"><option value="">—</option>{% for d in incoming_list %}<option value="{{ d.pk }}" data-to="{{ d.counterparty }}" data-subj="{{ d.title }}">{% firstof d.number d.uid %} · {{ d.title|truncatechars:40 }}</option>{% endfor %}</select></div>
-        <div class="field"><label for="gCase">Дело по номенклатуре<span class="req">*</span></label><select id="gCase" name="case" required>{% for c in cases_list %}<option value="{{ c.pk }}" data-index="{{ c.index }}" {% if post.case %}{% if post.case == c.pk|stringformat:'s' %}selected{% endif %}{% elif c.pk == out_case.pk %}selected{% endif %}>{{ c.index }} · {{ c.title|truncatechars:60 }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gSigner">Подписант</label><select id="gSigner" name="signer">{% for e in signers %}<option value="{{ e.pk }}" data-pos="{{ e.position }}" data-name="{{ e.full_name }}" {% if e.pk == director.pk %}selected{% endif %}>{{ e.full_name }} · {{ e.position }}</option>{% endfor %}</select></div>
       </div>
     </fieldset>

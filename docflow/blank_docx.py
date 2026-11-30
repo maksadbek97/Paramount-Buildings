@@ -213,7 +213,7 @@ def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraph
         # надпись «Исп.» привязана к абзацу под номером — ставим её туда же, как на бланке
         out = [_number_date(number, date_text), *keep, _p()]
         out.append(_p(addressee.split("\n"), bold=True, left=4600))
-        out += [_p(), _p(subject, bold=True), _p()]  # пустая строка между темой и текстом
+        out += [_p(), _p(subject, bold=True, jc="center"), _p()]  # тема по центру; пустая строка перед текстом
         out += [_p(t, jc="both", first=709, after=60) for t in paragraphs if t.strip()]
         if attachments:
             out += [_p(), _p("Приложения:", bold=True)]

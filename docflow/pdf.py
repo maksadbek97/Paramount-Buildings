@@ -327,7 +327,7 @@ def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signe
         ay += 38
     y = max(y + SUBJECT_TOP, ay + 50)  # тема — с отступом от номера, даты и адресата
     for row in wrap(plain(subject), font(PT, True), W - 2 * M):
-        d.text((M, y), row, font=font(PT, True), fill=INK)
+        d.text((W // 2, y), row, font=font(PT, True), fill=INK, anchor="ma")  # тема по центру, каждая строка
         y += 38
     y += 38  # пустая строка между темой и текстом
     y = _body(d, y, paragraphs)

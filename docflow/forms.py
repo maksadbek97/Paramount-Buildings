@@ -114,8 +114,6 @@ class DocumentForm(StaffMixin, forms.ModelForm):
                 self.fields[name].label = label
         if kind == "incoming":
             self.fields["counterparty"].required = True
-        if kind == "outgoing":
-            self.fields["counterparty"].required = True
         if kind == "contract":
             self.fields["counterparty"].required = True
             self.fields["amount"].required = True

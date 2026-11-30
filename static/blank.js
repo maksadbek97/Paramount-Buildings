@@ -176,7 +176,7 @@
     numberLine(ctx, M, y, doc.number, doc.date);
     wrap(ctx, plain(doc.addressee), font(PT, true), 470).forEach(function (row) { text(ctx, row, W - M - 470, ay, PT, true); ay += LH; });
     y = Math.max(y + SUBJECT_TOP, ay + 50); // тема — с отступом от номера, даты и адресата
-    wrap(ctx, plain(doc.subject), font(PT, true), W - 2 * M).forEach(function (row) { text(ctx, row, M, y, PT, true); y += LH; });
+    wrap(ctx, plain(doc.subject), font(PT, true), W - 2 * M).forEach(function (row) { text(ctx, row, W / 2, y, PT, true, 'center'); y += LH; }); // тема по центру
     y = body(ctx, y + LH, doc.paragraphs || [], H - 470); // пустая строка между темой и текстом
     var att = doc.attachments || [];
     if (att.length) {
@@ -307,7 +307,7 @@
   function letterBody(paras, doc, marks) {
     var anchored = paras.filter(function (x) { return /<w:drawing|<w:pict|<mc:AlternateContent/.test(x); });
     var keep = anchored.map(function (x) { return executorBox(x, doc.executor, (doc.executorPhone || '').replace(/[\s-]/g, ''), doc.blankNumber); });
-    var out = [numberDate(doc)].concat(keep, [p(), p(String(doc.addressee || '').split('\n'), {bold: true, left: 4600}), p(), p(doc.subject || '', {bold: true}), p()]);
+    var out = [numberDate(doc)].concat(keep, [p(), p(String(doc.addressee || '').split('\n'), {bold: true, left: 4600}), p(), p(doc.subject || '', {bold: true, jc: 'center', left: -851}), p()]);
     (doc.paragraphs || []).forEach(function (t) { if (t.trim()) out.push(p(t, {jc: 'both', first: 709, after: 60})); });
     if ((doc.attachments || []).length) {
       out.push(p(), p('Приложения:', {bold: true}));
