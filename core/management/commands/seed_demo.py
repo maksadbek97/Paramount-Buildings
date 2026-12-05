@@ -371,6 +371,7 @@ class Command(BaseCommand):
             legal_form="too", name="ТОО «Paramount Buildings»", short_name="Paramount Buildings", bin="210540017144",
             activity="43.99 — Прочие специализированные строительные работы", kbe="17", vat_payer=True,
             director=self.staff["Балтаев"], accountant=None,
+            director_position_dat="Директору", director_name_dat="Балтаеву Нурбеку Шарипжанулы",
             legal_address="010000, г. Астана, р-н Сарыарка, ул. Косшыгулулы, дом 19, кв. 238",
             actual_address="010000, РК, г. Астана, р-н Сарыарка, ул. Косшыгулулы, дом 19",
             phone="+7 775 339 46 16", email="avangard.nbs@gmail.com", website="paramountbuild.kz",

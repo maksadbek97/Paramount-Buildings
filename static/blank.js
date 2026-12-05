@@ -222,6 +222,7 @@
 
   /* ---------- Документ по шаблону (кадровые документы): строки как в шаблоне, несколько страниц ---------- */
   // Разметка — как parse() в objects/stafftemplates.py
+  var RIGHT_BLOCK = 520; // ширина шапки справа (<div align="right">), как RIGHT_BLOCK в stafftemplates.py
   var LETTER_RE = /[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]/;
   function parseTemplate(t) {
     var out = [], align = null, signed = false;
@@ -233,7 +234,7 @@
       if (!line) { if (!m && !close) out.push({gap: true}); if (close) align = null; return; }
       var bare = line.replace(/\*\*/g, ''), upper = LETTER_RE.test(bare) && bare === bare.toUpperCase() && !/^[№\d«"]/.test(bare) && !/\d/.test(bare);
       var it = {text: line, align: 'left', bold: false, indent: false, sign: false};
-      if (align) { it.align = align; it.bold = align === 'center'; }
+      if (align) { it.align = align; it.bold = align === 'center' || align === 'right'; }
       else if (upper) { it.bold = true; it.align = /:$/.test(bare) ? 'left' : 'center'; }
       else if (/^\d+[.)]\s/.test(bare) || bare.length > 70) { it.align = 'both'; it.indent = true; }
       if (!signed && /_{10,}/.test(bare)) it.sign = signed = true;
@@ -260,10 +261,12 @@
       if (it.gap) { y += Math.floor(lh / 2) + 8; return; }
       var words = boldWords(it.text);
       if (it.bold) words = words.map(function (x) { return [x[0], true]; });
-      layoutWords(words, measure, space, W - 2 * M, it.indent ? 40 : 0).forEach(function (l, i) {
+      // <div align="right"> — блок шапки справа: строки по левому краю блока (как template_layout() в pdf.py)
+      var block = it.align === 'right', width = block ? RIGHT_BLOCK : W - 2 * M, shift = block ? W - 2 * M - RIGHT_BLOCK : 0;
+      layoutWords(words, measure, space, width, it.indent ? 40 : 0).forEach(function (l, i) {
         if (y + lh > TPL_BOTTOM && cur.length) { pages.push(cur); cur = []; y = TPL_NEXT_TOP; }
         if (it.sign && i === 0 && !signAt) signAt = [pages.length, y];
-        cur.push({y: y, x0: l[0], row: l[1], justify: l[2] && it.align === 'both', align: it.align});
+        cur.push({y: y, x0: l[0] + shift, row: l[1], justify: l[2] && it.align === 'both', align: block ? 'left' : it.align});
         y += lh;
       });
       y += 8;
@@ -461,6 +464,7 @@
     out.push(blankNoPara(doc.blankNumber));
     return out.join('');
   }
+  var RIGHT_LEFT = 4370; // отступ шапки справа в Word, twip от поля (= RIGHT_LEFT в blank_docx.py)
   function templateBody(paras, doc, marks) { // как template_docx() в blank_docx.py
     var plainSheet = doc.blank === false, items = parseTemplate(doc.text), out = [], first = true;
     // надписи бланка письма («Исп.», номер бланка) оставляем; у бланка приказа там образец подписи — не берём
@@ -468,7 +472,8 @@
     var keep = anchored.map(function (x) { return executorBox(x, doc.executor, (doc.executorPhone || '').replace(/[\s-]/g, ''), doc.blankNumber); });
     items.forEach(function (it) {
       if (it.gap) { out.push(p()); return; }
-      var par = p(it.text, {bold: it.bold, jc: {center: 'center', right: 'right', both: 'both'}[it.align], first: it.indent ? 709 : 0, after: 60});
+      var par = p(it.text, it.align === 'right' ? {bold: it.bold, left: RIGHT_LEFT, after: 60} :
+        {bold: it.bold, jc: {center: 'center', both: 'both'}[it.align], first: it.indent ? 709 : 0, after: 60});
       if (it.sign) par = withMarks(par, marks);
       out.push(par);
       if (first) { out = out.concat(keep); first = false; }

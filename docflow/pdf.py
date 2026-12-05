@@ -450,9 +450,9 @@ TPL_TOP, TPL_NEXT_TOP, TPL_BOTTOM = 440, 130, H - 200
 def template_layout(items, first_top, measure, space):
     """Раскладка строк шаблона по страницам: [[(y, x0, row, justify, align, bold, sign)]] и (стр., y) подписи.
     measure(word, bold) — ширина слова. Так же раскладывает static/blank.js (layoutTemplate)."""
+    from objects.stafftemplates import RIGHT_BLOCK
     pages, cur, y, sign_at = [], [], first_top, None
     lh = int(PT * 1.5)
-    width = W - 2 * M
     for it in items:
         if it.get("gap"):
             y += lh // 2 + 8
@@ -460,14 +460,19 @@ def template_layout(items, first_top, measure, space):
         words = bold_words(it["text"])
         if it["bold"]:
             words = [(w, True) for w, _ in words]
+        # <div align="right"> — блок шапки справа: строки по левому краю блока у правого поля
+        block = it["align"] == "right"
+        width, shift = (RIGHT_BLOCK, W - 2 * M - RIGHT_BLOCK) if block else (W - 2 * M, 0)
+        align = "left" if block else it["align"]
         lines = layout(words, measure, space, width, 40 if it["indent"] else 0)
         for i, (x0, row, justify) in enumerate(lines):
+            x0 += shift
             if y + lh > TPL_BOTTOM and cur:
                 pages.append(cur)
                 cur, y = [], TPL_NEXT_TOP
             if it["sign"] and i == 0 and sign_at is None:
                 sign_at = (len(pages), y)
-            cur.append((y, x0, row, justify and it["align"] == "both", it["align"], it["sign"]))
+            cur.append((y, x0, row, justify and align == "both", align, it["sign"]))
             y += lh
         y += 8
     pages.append(cur)

@@ -283,6 +283,10 @@ def order_docx(blank_bytes, *, number, date_text, title, basis, points, signer_p
     return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes)
 
 
+# Шапка справа (<div align="right">): отступ от поля в twip — там же, где блок RIGHT_BLOCK в PDF и предпросмотре
+RIGHT_LEFT = 4370
+
+
 def template_docx(blank_bytes, *, text, sign_png=None, seal_png=None, blank_number="", boxes=None, letterhead=True,
                   executor="", executor_phone="", keep_anchored=True):
     """Кадровый документ по шаблону в Word: строки как в шаблоне (разметка objects.stafftemplates.parse),
@@ -302,8 +306,11 @@ def template_docx(blank_bytes, *, text, sign_png=None, seal_png=None, blank_numb
             if it.get("gap"):
                 out.append(_p())
                 continue
-            par = _p(it["text"], bold=it["bold"], jc={"center": "center", "right": "right", "both": "both"}.get(
-                it["align"]), first=709 if it["indent"] else None, after=60)
+            if it["align"] == "right":  # шапка справа: блок у правого поля, строки по его левому краю
+                par = _p(it["text"], bold=it["bold"], left=RIGHT_LEFT, after=60)
+            else:
+                par = _p(it["text"], bold=it["bold"], jc={"center": "center", "both": "both"}.get(it["align"]),
+                         first=709 if it["indent"] else None, after=60)
             if it["sign"]:
                 par = _with_marks(par, marks)
             out.append(par)

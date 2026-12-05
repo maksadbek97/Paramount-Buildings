@@ -72,6 +72,7 @@ SPECS = {
     "от_кого": ("employee", "От кого (ФИО в родительном падеже)", "text"),
     "кому_должность": ("sign", "Кому: должность руководителя и компания", "text"),
     "кому_фио": ("sign", "Кому: ФИО руководителя (кому?)", "text"),
+    "кому_фио_кратко": ("sign", "Кому: руководитель кратко (Балтаеву Н. Ш.)", "text"),
 }
 SALARY_TEXT = "согласно штатному расписанию"
 
@@ -233,11 +234,26 @@ def defaults(employee, company, number=""):
         "адрес_сотрудника": getattr(employee, "address", ""), "адрес": getattr(employee, "address", ""),
         "должность_сотрудника": employee.position, "дата_начала_работы": hired,
         "фио_кратко": short_name(employee.full_name), "от_кого": decline(employee.full_name, "gen"),
-        "кому_должность": " ".join(x for x in (
-            position_dative(director.position.name if director and director.position else "Директор"),
-            company.name if company else "") if x),
-        "кому_фио": decline_short(director.full_name, "dat") if director else "",
+        "кому_должность": " ".join(x for x in (to_position(company), company.name if company else "") if x),
+        "кому_фио": to_name(company),
+        "кому_фио_кратко": decline_short(director.full_name, "dat") if director else "",
     }
+
+
+def to_position(company):
+    """Должность руководителя в дательном падеже: из настроек компании или склонением («Директору»)."""
+    if company and (company.director_position_dat or "").strip():
+        return company.director_position_dat.strip()
+    director = company.director if company else None
+    return position_dative(director.position.name if director and director.position else "Директор")
+
+
+def to_name(company):
+    """Полное ФИО руководителя в дательном падеже: из настроек компании или склонением (Балтаеву Нурбеку …)."""
+    if company and (company.director_name_dat or "").strip():
+        return company.director_name_dat.strip()
+    director = company.director if company else None
+    return decline(director.full_name, "dat") if director else ""
 
 
 def form_fields(template, employee, company, number=""):
@@ -295,12 +311,15 @@ DIV_OPEN = re.compile(r"^<div\s+align\s*=\s*[\"']?(center|right|left)[\"']?\s*>"
 DIV_CLOSE = re.compile(r"</div>\s*$", re.I)
 TAG = re.compile(r"</?(?:div|p|b|strong|center|br)\b[^>]*>", re.I)
 SIGN_LINE = re.compile(r"_{10,}")  # строка подписи: ______________ (пустое поле «________» — короче)
+RIGHT_BLOCK = 520  # ширина блока шапки справа, px при 150 dpi (как в static/blank.js и docflow/pdf.py)
 LONG = 70  # строка длиннее — абзац по ширине с красной строкой
 
 
 def parse(text):
     """Строки документа: [{"text", "align": left|center|right|both, "bold", "indent", "sign"}] или {"gap": True}.
     - текст между <div align="center"> и </div> — по центру, жирным;
+    - текст между <div align="right"> и </div> — жирным блоком в правой части листа (шапка заявления «кому / от кого»):
+      строки выровнены по левому краю блока шириной RIGHT_BLOCK, начинающегося у правого поля;
     - строка из заглавных букв (без цифр: не номер, не дата, не «ИИН: 123…») — жирным; по центру, если не кончается двоеточием;
     - «1. …» и длинные строки — по ширине с красной строкой; остальные — по левому краю;
     - пустая строка — отступ; **так** — жирным; первая строка с __________ (10 и больше) — место подписи и печати."""
@@ -324,7 +343,7 @@ def parse(text):
             and not re.search(r"\d", bare)
         item = {"text": line, "align": "left", "bold": False, "indent": False, "sign": False}
         if align:
-            item.update(align=align, bold=align == "center")
+            item.update(align=align, bold=align in ("center", "right"))
         elif upper:
             item.update(bold=True, align="left" if bare.endswith(":") else "center")
         elif re.match(r"^\d+[.)]\s", bare) or len(bare) > LONG:

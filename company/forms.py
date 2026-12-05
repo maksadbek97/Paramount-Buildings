@@ -11,14 +11,14 @@ class CompanyForm(StyledMixin, forms.ModelForm):
         ("Основные данные", "Как компания записана в документах.",
          ["legal_form", "bin", "name", "short_name", "registered_at", "kbe"]),
         ("Деятельность и налоги", "", ["activity", "vat_certificate", "vat_payer"]),
-        ("Руководство", "Подставляется в реквизиты и подписи документов.", ["director", "accountant"]),
+        ("Руководство", "Подставляется в реквизиты и подписи документов.", ["director", "accountant", "director_position_dat", "director_name_dat"]),
         ("Адреса и контакты", "", ["legal_address", "actual_address", "phone", "email", "website", "description"]),
     ]
-    wide = {"name", "short_name", "activity", "legal_address", "actual_address", "website"}
+    wide = {"name", "short_name", "director_name_dat", "activity", "legal_address", "actual_address", "website"}
     class Meta:
         model = Company
         fields = ["legal_form", "name", "short_name", "bin", "registered_at", "activity", "kbe", "vat_payer",
-                  "vat_certificate", "director", "accountant", "legal_address", "actual_address", "phone",
+                  "vat_certificate", "director", "accountant", "director_position_dat", "director_name_dat", "legal_address", "actual_address", "phone",
                   "email", "website", "description"]
         widgets = {"bin": forms.TextInput(attrs={"inputmode": "numeric", "maxlength": 12}),
                    "description": forms.Textarea(attrs={"rows": 3})}
