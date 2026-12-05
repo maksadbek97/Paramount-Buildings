@@ -70,17 +70,18 @@
   <div class="form-actions">
     <a class="btn btn-ghost btn-lg" href="{{ back }}">Отмена</a>
     <button class="btn btn-ghost btn-lg" type="button" id="pbOrderPreview">{% icon 'eye' 18 %}Предпросмотр</button>
-    <button class="btn btn-primary btn-lg" type="submit" id="stSave">{% icon 'check' 18 %}Сформировать и сохранить в карточку</button>
+    <button class="btn btn-primary btn-lg" type="submit" id="stSave">{% icon 'check' 18 %}{{ create_label }}</button>
   </div>
 </form>
 
 <section class="form-card wide" id="pbOrder" hidden>
   <div class="fgroup solo"><div class="fgrid"><div class="field wide">
     <h3>Предпросмотр документа</h3>
-    <p class="muted">Так документ будет выглядеть в PDF, Word и JPEG{% if tpl.blank != 'plain' %} — на фирменном бланке{% endif %}. Номер <b>{{ number|default:"—" }}</b> присваивается при сохранении (сейчас — предварительно). Снимите галочку, если подпись или печать не нужны; их можно перетащить на листе.</p>
+    <p class="muted">Так документ будет выглядеть в PDF, Word и JPEG{% if tpl.blank != 'plain' %} — на фирменном бланке{% endif %}. Номер <b>{{ number|default:"—" }}</b> присваивается при сохранении (сейчас — предварительно). {% if by_hand %}Документ подписывает сам сотрудник от руки — подпись директора и печать по умолчанию не ставятся.{% else %}Снимите галочку, если подпись или печать не нужны; их можно перетащить на листе.{% endif %}</p>
+    <p class="muted small">После создания документ получит статус «Создан» и запись в Едином журнале. Распечатайте его, получите подпись сотрудника и загрузите подписанный скан в карточке документа.</p>
     <div class="pb-stampbar">
-      <label class="pb-chk"><input type="checkbox" id="pbUseSign" checked> {% icon 'pen' 18 %}Подпись</label>
-      <label class="pb-chk"><input type="checkbox" id="pbUseSeal" checked> {% icon 'stamp' 18 %}Печать</label>
+      <label class="pb-chk"><input type="checkbox" id="pbUseSign"{% if not by_hand %} checked{% endif %}> {% icon 'pen' 18 %}Подпись</label>
+      <label class="pb-chk"><input type="checkbox" id="pbUseSeal"{% if not by_hand %} checked{% endif %}> {% icon 'stamp' 18 %}Печать</label>
       <button type="button" class="btn btn-ghost" id="pbOrderReset">Вернуть на место</button>
       <small class="muted">Текст правьте в поле «Текст документа» выше — лист обновится сам.</small>
     </div>

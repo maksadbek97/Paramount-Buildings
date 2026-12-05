@@ -91,6 +91,43 @@ def _generate(req, user, emp, what):
     EmployeeDocument.objects.create(employee=emp, kind=what, document=doc, doc_date=emp.hired_at, title=title)
 
 
+# Заявления по шаблону с полным циклом: кто на каком шаге (остальные заявления — просто сканы)
+APPLICATION_FLOW = {"Жумабаев Ерлан Серикович": "registered", "Касымов Нурлан Маратович": "signed",
+                    "Ахметова Айгерим Бакытовна": "awaiting", "Ибраев Руслан Ержанович": "created"}
+
+
+def _application(user, emp, step):
+    """Заявление о приёме — по шаблону, как кнопкой «Создать заявление», и дальше по шагам: печать,
+    загрузка подписанного скана, регистрация."""
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    from company.models import Company
+    from docflow.forms import staff_qs
+
+    from . import staffflow
+    from . import stafftemplates as st
+    from .models import StaffTemplate
+    tpl = StaffTemplate.objects.filter(kind="application", is_active=True).first()
+    if not tpl:
+        return False
+    company = Company.get()
+    objects = {str(o.pk): o.name for o in ConstructionObject.objects.all()}
+    people = {str(e.pk): e.full_name for e in staff_qs()}
+    text = st.fill(tpl.body, st.text_values(st.form_fields(tpl, emp, company), objects, people))
+    req = RequestFactory().post("/", {"stamp_form": "1"})
+    req.user = user
+    edoc = staffflow.create(template=tpl, worker=emp, text=text, user=user, request=req,
+                            doc_date=emp.hired_at - timedelta(days=3))
+    if step != "created":
+        staffflow.track(edoc, "print", user)
+    if step in ("signed", "registered"):
+        scan = SimpleUploadedFile("scan.png", scan_png("application", emp.full_name, emp.hired_at - timedelta(days=3)))
+        staffflow.upload_signed(edoc, scan, user)
+    if step == "registered":
+        staffflow.set_status(edoc, "registered", user)
+    return True
+
+
 def seed():
     today = date.today()
     ob = {o.code: o for o in ConstructionObject.objects.all()}
@@ -117,8 +154,11 @@ def seed():
         for name, iin, pos, phone, days, salary, kinds in rows:
             hired = today + timedelta(days=days)
             emp = SiteEmployee.objects.create(construction_object=obj, full_name=name, iin=iin, position=pos,
-                                              phone=phone, hired_at=hired, salary=D(salary))
+                                              phone=phone, hired_at=hired, salary=D(salary),
+                                              address=f"г. {obj.city or 'Астана'}, ул. Абая, д. {10 + len(name) % 40}, кв. {len(iin) * 3 % 90 + 5}")
             for k in kinds:
+                if k == "application" and name in APPLICATION_FLOW and _application(user, emp, APPLICATION_FLOW[name]):
+                    continue
                 if k in EmployeeDocument.GENERATED:
                     _generate(req, user, emp, k)
                     continue

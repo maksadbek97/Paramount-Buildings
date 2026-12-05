@@ -269,7 +269,7 @@ def unified_journal(request):
     from objects.models import EmployeeDocument
     docs = list(Document.objects.exclude(number="").select_related("journal", "case", "construction_object",
                                                                     "responsible", "author")
-                .prefetch_related("files").order_by("-reg_date", "-id"))
+                .prefetch_related("files").order_by("-created_at", "-id"))
     people = {}
     for e in EmployeeDocument.objects.filter(document__in=docs).select_related("employee"):
         people[e.document_id] = e
@@ -279,7 +279,15 @@ def unified_journal(request):
         name = (f.name.rsplit("/", 1)[-1] if f else "")
         ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
         e = people.get(d.pk)
-        rows.append({"n": len(docs) - i, "d": d, "file": f, "ext": ext, "staff": e,
+        signed = (e.signed_file if e and e.signed_file else
+                  next((x.file for x in d.files.all() if x.role == "signed" and x.file), None))
+        flow = bool(e and e.status)
+        rows.append({"n": len(docs) - i, "d": d, "file": f, "ext": ext, "staff": e, "signed": signed,
+                     "status": e.get_status_display() if flow else d.get_status_display(),
+                     "tone": e.tone if flow else d.tone, "status_key": e.status if flow else d.status,
+                     "card": (reverse("object_staff_doc", args=[e.employee.construction_object_id, e.employee_id,
+                                                                e.pk]) if e else ""),
+                     "resp": d.responsible or d.author,
                      "where": (reverse("object_staff_card", args=[e.employee.construction_object_id, e.employee_id])
                                if e else ""),
                      "kind": d.journal.kind if d.journal else "custom"})
@@ -287,9 +295,11 @@ def unified_journal(request):
                 for j in Journal.objects.exclude(kind="blank")]
     objs = sorted({(r["d"].construction_object_id, str(r["d"].construction_object)) for r in rows
                    if r["d"].construction_object_id}, key=lambda x: x[1])
-    years = sorted({r["d"].reg_date.year for r in rows if r["d"].reg_date}, reverse=True)
+    years = sorted({(r["d"].reg_date or r["d"].doc_date).year for r in rows}, reverse=True)
+    statuses = sorted({(r["status_key"], r["status"]) for r in rows}, key=lambda x: x[1])
     return _page(request, "register", "docflow/register.html", {
-        "rows": rows, "journals": [j for j in journals if j[2]], "objs": objs, "years": years,
+        "rows": rows, "journals": [j for j in journals if j[2]], "objs": objs, "years": years, "statuses": statuses,
+        "signed_n": sum(1 for r in rows if r["signed"]),
         "with_file": sum(1 for r in rows if r["file"]), "staff_n": sum(1 for r in rows if r["staff"])})
 
 

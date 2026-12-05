@@ -794,8 +794,7 @@ def staff_template(request, pk, wid, kind, tid=None):
     from company.models import Company
     from docflow import services
     from docflow.forms import staff_qs
-    from docflow.models import Document
-    from docflow.views import blank_data, build_template_files, letter_blank, order_blank
+    from docflow.views import blank_data, letter_blank, order_blank
     from objects import stafftemplates as st
     from objects.models import StaffTemplate
     if kind not in EmployeeDocument.Kind.values:
@@ -811,6 +810,7 @@ def staff_template(request, pk, wid, kind, tid=None):
     number, df_kind, case = _template_number(kind)
 
     if request.method == "POST" and tpl:
+        from objects import staffflow
         text = (request.POST.get("text") or "").strip()
         if not text:
             messages.error(request, "Текст документа пустой — сформируйте его из полей.")
@@ -819,32 +819,16 @@ def staff_template(request, pk, wid, kind, tid=None):
             doc_date = date.fromisoformat(request.POST.get("doc_date") or "")
         except ValueError:
             doc_date = date.today()
-        executor = staff_qs().filter(pk=request.POST.get("author") or 0).first() or services.employee_of(request.user)
-        title = f"{tpl.name}: {worker.full_name}"
-        doc = Document.objects.create(
-            kind=df_kind, subtype=f"Кадровый документ · {label}", title=title[:255], doc_date=doc_date,
-            construction_object=obj, case=case, status="draft", confidential=True, summary=text,
-            counterparty=worker.full_name if df_kind == "contract" else "",
-            contract_type="other" if df_kind == "contract" else "", author=executor,
-            signer=company.director)
-        services.log(doc, "create", f"Создан по шаблону «{tpl.name}» в карточке сотрудника объекта «{obj}»",
-                     request.user)
-        try:
-            services.register(doc, request.user)
-        except services.ActionError as e:
-            messages.warning(request, f"Документ не зарегистрирован: {e}")
-        preview = (request.POST.get("number_preview") or "").strip()
-        if doc.number and preview and preview != doc.number and preview in text:
-            doc.summary = text.replace(preview, doc.number)  # номер заняли, пока заполняли форму, — ставим выданный
-            doc.save(update_fields=["summary"])
-        build_template_files(doc, request, tpl.blank)
+        executor = staff_qs().filter(pk=request.POST.get("author") or 0).first()
+        edoc = staffflow.create(template=tpl, worker=worker, text=text, user=request.user, request=request,
+                                executor=executor, doc_date=doc_date,
+                                number_preview=(request.POST.get("number_preview") or "").strip())
         from . import audit
-        edoc = EmployeeDocument.objects.create(employee=worker, kind=kind, document=doc, doc_date=doc_date,
-                                               title=tpl.name)
         audit.log(request, edoc, AuditLog.Action.CREATE)
-        messages.success(request, f"«{tpl.name}» сохранён в карточке сотрудника" +
-                         (f", рег. № {doc.number}" if doc.number else ""))
-        return redirect(card)
+        doc = edoc.document
+        messages.success(request, f"«{tpl.name}» создан" + (f", рег. № {doc.number}" if doc.number else "") +
+                         ". Распечатайте его, получите подпись сотрудника и загрузите подписанный скан.")
+        return redirect("object_staff_doc", obj.pk, worker.pk, edoc.pk)
 
     objects_qs = ConstructionObject.objects.exclude(status="archive").order_by("name")
     people = list(staff_qs())
@@ -861,7 +845,9 @@ def staff_template(request, pk, wid, kind, tid=None):
     data.update({
         "kind": "template", "number": number, "docx": blank_urls.get(tpl.blank if tpl else "order", ""),
         "tpl": {
-            "kind": kind, "employee": worker.pk, "card": card, "label": label,
+            "kind": kind, "employee": worker.pk, "card": card, "label": label, "emp_name": worker.full_name,
+            "obj_name": obj.name, "obj_id": obj.pk, "journal": services.JOURNAL_FOR.get(df_kind, df_kind),
+            "who": services.who(request.user),
             "templates": [{"id": t.pk, "name": t.name, "body": t.body, "blank": t.blank,
                            "edit": reverse("docflow_staff_template_edit", args=[t.pk])} for t in templates],
             "current": tpl.pk if tpl else None,
@@ -874,9 +860,130 @@ def staff_template(request, pk, wid, kind, tid=None):
             "blank": st.BLANK,
         },
     })
+    by_hand = kind in HAND_SIGNED
     return render(request, "object/staff_template.html", {
+        "by_hand": by_hand, "create_label": CREATE_LABELS.get(kind, "Сформировать и сохранить в карточку"),
         "obj": obj, "cur_obj": obj, "form_obj": obj, "w": worker, "kind": kind, "label": label, "tpl": tpl,
         "templates": templates, "fields": fields, "groups": st.grouped(fields), "text": text, "back": card,
-        "number": number, "blank_data": data, "people": people, "me": services.employee_of(request.user),
+        "number": number, "blank_data": data, "people": people,
+        "me": None if by_hand else services.employee_of(request.user),
         "objects_list": objects_qs, "can_edit_templates": request.user.is_superuser or request.user.is_staff,
         "today": date.today()})
+
+
+# Документ подписывает сам сотрудник от руки: подпись директора и печать компании на нём не ставятся
+HAND_SIGNED = {"application"}
+CREATE_LABELS = {"application": "Создать заявление", "order": "Создать приказ", "contract": "Создать договор"}
+
+
+def _edoc(pk, wid, did):
+    obj, worker = _worker(pk, wid)
+    edoc = get_object_or_404(EmployeeDocument.objects.select_related("document", "created_by", "signed_by"),
+                             pk=did, employee=worker)
+    return obj, worker, edoc
+
+
+@login_required
+def staff_doc(request, pk, wid, did):
+    """Карточка документа сотрудника: рег. номер и статус, исходный документ (просмотр, PDF, печать),
+    загрузка подписанного скана, смена статуса и история операций."""
+    from objects import staffflow
+    obj, worker, edoc = _edoc(pk, wid, did)
+    doc = edoc.document
+    return render(request, "object/staff_doc.html", {
+        "obj": obj, "cur_obj": obj, "w": worker, "d": edoc, "doc": doc, "events": staffflow.history(edoc),
+        "statuses": EmployeeDocument.Status.choices, "card": reverse("object_staff_card", args=[obj.pk, worker.pk]),
+        "accept": ",".join("." + x for x in EmployeeDocument.SIGNED_EXT), "flow": bool(edoc.status),
+        "signed_by": _user_name(edoc.signed_by), "created_by": _user_name(edoc.created_by),
+        "signed_images": edoc.signed_ext in ("jpg", "jpeg", "png"), "me_name": _user_name(request.user)})
+
+
+@login_required
+def staff_doc_local(request, pk, wid):
+    """Сайт по ссылке (демо): карточка документа, созданного и сохранённого в этом браузере. Страница одна
+    на сотрудника, документ выбирается по #id=…; файл собирается в браузере (static/blank.js)."""
+    from company.models import Company
+    from docflow.views import blank_data
+    obj, worker = _worker(pk, wid)
+    data = blank_data(Company.get(), "universal", request.user)
+    data["kind"] = "template"
+    return render(request, "object/staff_doc.html", {
+        "obj": obj, "cur_obj": obj, "w": worker, "d": None, "doc": None, "events": [], "local": True,
+        "statuses": EmployeeDocument.Status.choices, "card": reverse("object_staff_card", args=[obj.pk, worker.pk]),
+        "accept": ",".join("." + x for x in EmployeeDocument.SIGNED_EXT), "blank_data": data,
+        "me_name": _user_name(request.user)})
+
+
+def _user_name(user):
+    if not user:
+        return ""
+    from docflow import services
+    return services.who(user)
+
+
+@login_required
+def staff_doc_track(request, pk, wid, did, action):
+    """Просмотр / скачивание / печать документа — запись в историю и переход к самому файлу."""
+    from django.shortcuts import redirect
+
+    from objects import staffflow
+    if action not in staffflow.TRACK:
+        raise Http404
+    obj, worker, edoc = _edoc(pk, wid, did)
+    if action == "signed":
+        f = edoc.signed_file
+    elif action in ("word", "jpeg"):
+        x = next((x for x in edoc.extra_files if x["label"].lower() == ("word" if action == "word" else "jpeg")), None)
+        f = x["file"] if x else None
+    else:
+        f = edoc.main_file
+    if not f:
+        raise Http404
+    staffflow.track(edoc, action, request.user)
+    return redirect(f.url)
+
+
+@login_required
+def staff_doc_signed(request, pk, wid, did):
+    """Загрузка скана документа с собственноручной подписью (PDF, JPG, JPEG, PNG)."""
+    from django.contrib import messages
+    from django.shortcuts import redirect
+
+    from objects import staffflow
+    obj, worker, edoc = _edoc(pk, wid, did)
+    back = reverse("object_staff_doc", args=[obj.pk, worker.pk, edoc.pk])
+    if request.method != "POST":
+        return redirect(back)
+    f = request.FILES.get("signed")
+    if not f:
+        messages.error(request, "Выберите файл скана: PDF, JPG, JPEG или PNG.")
+        return redirect(back)
+    try:
+        staffflow.upload_signed(edoc, f, request.user)
+    except staffflow.FlowError as e:
+        messages.error(request, str(e))
+        return redirect(back)
+    from . import audit
+    audit.log(request, edoc, AuditLog.Action.UPDATE)
+    messages.success(request, "Подписанная копия загружена, статус — «Подписан и загружен». Исходный документ "
+                              "сохранён без изменений.")
+    return redirect(back)
+
+
+@login_required
+def staff_doc_status(request, pk, wid, did):
+    """Смена статуса документа пользователем (с причиной для отклонения) — в историю."""
+    from django.contrib import messages
+    from django.shortcuts import redirect
+
+    from objects import staffflow
+    obj, worker, edoc = _edoc(pk, wid, did)
+    back = reverse("object_staff_doc", args=[obj.pk, worker.pk, edoc.pk])
+    if request.method == "POST":
+        try:
+            if staffflow.set_status(edoc, request.POST.get("status", ""), request.user,
+                                    request.POST.get("reason", "")):
+                messages.success(request, f"Статус: «{edoc.get_status_display()}»")
+        except staffflow.FlowError as e:
+            messages.error(request, str(e))
+    return redirect(back)

@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% load ui %}
-{% block title %}{{ w.full_name }} · {{ obj.name }} · Paramount Buildings{% if DEMO %}<script src="{% asset 'stafftpl.js' %}" defer></script>{% endif %}
+{% block title %}{{ w.full_name }} · {{ obj.name }} · Paramount Buildings{% if DEMO %}<script src="{% asset 'stafftpl.js' %}" defer></script><script src="{% asset 'staffflow.js' %}" defer></script>{% endif %}
 {% endblock %}
 {% block content %}
 <nav class="crumbs" aria-label="Навигация"><a href="{% url 'object_list' %}">Объекты</a><span>/</span><a href="{% url 'object_detail' obj.pk %}">{{ obj.name }}</a><span>/</span><a href="{{ back }}">Сотрудники</a><span>/</span><b>{{ w.full_name }}</b></nav>
@@ -10,6 +10,7 @@
     <div class="muted">{{ w.position|default:"Должность не указана" }} · объект «{{ obj.name }}»</div>
     <dl class="st-meta">
       <div><dt>ИИН</dt><dd>{{ w.iin|default:"—" }}</dd></div>
+      <div><dt>Адрес</dt><dd>{{ w.address|default:"—" }}</dd></div>
       <div><dt>Телефон</dt><dd>{% if w.phone %}<a href="tel:{{ w.phone }}">{{ w.phone }}</a>{% else %}—{% endif %}</dd></div>
       <div><dt>Дата приёма</dt><dd>{{ w.hired_at|date:"d.m.Y"|default:"—" }}</dd></div>
       <div><dt>Оклад</dt><dd>{% if w.salary %}{{ w.salary|money }} ₸{% else %}—{% endif %}</dd></div>
@@ -35,15 +36,15 @@
       {% if f and d.is_image %}<a class="st-thumb" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}"><img src="{{ f.url }}" alt="{{ d }}" loading="lazy"></a>
       {% else %}<span class="st-thumb st-ext">{{ d.ext|upper|default:"—" }}</span>{% endif %}
       <div class="st-doc-b">
-        <b>{{ d }}</b>
+        <b><a href="{% url 'object_staff_doc' obj.pk w.pk d.pk %}">{{ d }}</a></b>{% if d.status %} <span class="dst t-{{ d.tone }}" data-sf-chip="srv:{{ d.pk }}">{{ d.get_status_display }}</span>{% endif %}
         <small class="muted block">от {{ d.doc_date|date:"d.m.Y" }}{% if d.valid_until %} · <span class="{% if d.expired %}bad{% elif d.expiring %}warn-t{% endif %}">до {{ d.valid_until|date:"d.m.Y" }}{% if d.expired %} — просрочен{% elif d.expiring %} — скоро истекает{% endif %}</span>{% endif %}</small>
         {% if d.reg_number %}<small class="block">Рег. № <a href="{% url 'docflow_detail' d.document_id %}"><b>{{ d.reg_number }}</b></a> · в Едином журнале</small>{% else %}<small class="muted block">не зарегистрирован</small>{% endif %}
-        {% if f %}<div class="st-doc-a"><a class="btn-dl" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}">{% icon 'eye' 15 %}Просмотр</a><a class="btn-dl" href="{{ f.url }}" download>{% icon 'download' 15 %}{% if d.extra_files %}PDF{% else %}Скачать{% endif %}</a>{% for x in d.extra_files %}<a class="btn-dl" href="{{ x.file.url }}" download="{{ x.name }}">{% icon 'download' 15 %}{{ x.label }}</a>{% endfor %}{% if f.name|slice:"-4:" == ".pdf" %}<a class="btn-dl" href="{{ f.url }}" data-print>{% icon 'print' 15 %}Печать</a>{% endif %}</div>{% endif %}
+        {% if f %}<div class="st-doc-a"><a class="btn-dl" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}">{% icon 'eye' 15 %}Просмотр</a><a class="btn-dl" href="{{ f.url }}" download>{% icon 'download' 15 %}{% if d.extra_files %}PDF{% else %}Скачать{% endif %}</a>{% for x in d.extra_files %}<a class="btn-dl" href="{{ x.file.url }}" download="{{ x.name }}">{% icon 'download' 15 %}{{ x.label }}</a>{% endfor %}{% if f.name|slice:"-4:" == ".pdf" %}<a class="btn-dl" href="{{ f.url }}" data-print>{% icon 'print' 15 %}Печать</a>{% endif %}{% if d.signed_file %}<a class="btn-dl" href="{{ d.signed_file.url }}" data-preview data-name="Подписанная копия — {{ d }}">{% icon 'pen' 15 %}Подписанная копия</a>{% endif %}{% if d.status %}<a class="btn-dl" href="{% url 'object_staff_doc' obj.pk w.pk d.pk %}">{% icon 'file' 15 %}{% if d.status == 'created' or d.status == 'awaiting' %}Загрузить подписанный скан{% else %}Карточка документа{% endif %}</a>{% endif %}</div>{% endif %}
       </div>
     </div>
     {% endwith %}{% endfor %}
     <div class="st-slot-a">
-      <a class="btn {% if s.templates and not s.docs %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'object_staff_template' obj.pk w.pk s.kind %}" title="Заполнить поля — текст документа соберётся по шаблону">{% icon 'file' 17 %}Создать по шаблону</a>
+      <a class="btn {% if s.templates and not s.docs %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'object_staff_template' obj.pk w.pk s.kind %}" title="Заполнить поля — текст документа соберётся по шаблону">{% icon 'file' 17 %}{% if s.kind == 'application' %}Создать заявление{% else %}Создать по шаблону{% endif %}</a>
       <a class="btn {% if s.templates or s.docs %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'object_staff_upload' obj.pk w.pk s.kind %}">{% icon 'camera' 17 %}{% if s.docs %}Загрузить ещё{% else %}Загрузить файл / фото{% endif %}</a>
       {% if s.generate %}<a class="btn btn-ghost" href="{% url 'object_staff_generate' obj.pk w.pk s.kind %}">{% icon 'stamp' 17 %}Свободный текст на бланке</a>{% endif %}
     </div>
@@ -51,5 +52,5 @@
 {% endfor %}
 </div>
 <p class="foot-note">Зарегистрированные документы получают номер по журналу и видны в разделе <a href="{% url 'docflow_register' %}">Документы → Единый журнал</a>; сами файлы остаются здесь, в карточке сотрудника.</p>
-{% if DEMO %}<script src="{% asset 'stafftpl.js' %}" defer></script>{% endif %}
+{% if DEMO %}<script src="{% asset 'stafftpl.js' %}" defer></script><script src="{% asset 'staffflow.js' %}" defer></script>{% endif %}
 {% endblock %}

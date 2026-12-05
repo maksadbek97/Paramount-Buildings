@@ -35,14 +35,14 @@ REGISTER_BY_DEFAULT = {"application", "order", "contract"}
 
 class SiteEmployeeForm(StyledMixin, forms.ModelForm):
     fieldsets = [("Сотрудник", "Каждый объект ведёт своих сотрудников. Документы добавляются в карточке сотрудника.",
-                  ["construction_object", "full_name", "iin", "position", "phone"]),
+                  ["construction_object", "full_name", "iin", "position", "phone", "address"]),
                  ("Приём на работу", "Эти данные подставятся в приказ о приёме и трудовой договор.",
                   ["hired_at", "salary", "status", "note"])]
     wide = {"full_name", "note"}
 
     class Meta:
         model = SiteEmployee
-        fields = ["construction_object", "full_name", "iin", "position", "phone", "hired_at", "salary", "status",
+        fields = ["construction_object", "full_name", "iin", "position", "phone", "address", "hired_at", "salary", "status",
                   "note"]
 
     def __init__(self, *args, **kwargs):
