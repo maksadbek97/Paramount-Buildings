@@ -101,8 +101,15 @@
       <p class="df-dn">№ <b id="gDoneNum" data-num>{{ next_number }}</b> от {{ today_text }}</p>
       <p class="muted" id="gDoneNote">Письмо собрано из вашего текста на выбранном бланке. В журнал оно не сохраняется.</p>
       <div class="df-done-grid">
-        <a class="btn btn-primary" id="gPdf" href="#" download="Письмо {{ next_number }}.pdf">{% icon 'download' 18 %}Скачать PDF</a>
-        <a class="btn btn-ghost" id="gDocx" href="#" download="Письмо {{ next_number }}.docx">{% icon 'download' 18 %}Скачать Word</a>
+        <div class="dlm" data-dlm>
+          <button type="button" class="btn btn-primary" data-dlm-btn aria-haspopup="true" aria-expanded="false">{% icon 'download' 18 %}Скачать</button>
+          <div class="dlm-pop" data-dlm-pop role="menu" hidden>
+            <div class="dlm-h">В каком формате скачать?</div>
+            <a role="menuitem" id="gPdf" href="#" download="Письмо {{ next_number }}.pdf">{% icon 'file' 16 %}PDF</a>
+            <a role="menuitem" id="gDocx" href="#" download="Письмо {{ next_number }}.docx">{% icon 'file' 16 %}Word</a>
+            <a role="menuitem" id="gJpg" href="#" download="Письмо {{ next_number }}.jpg">{% icon 'file' 16 %}JPEG</a>
+          </div>
+        </div>
         <a class="btn btn-ghost" id="gWa" href="https://wa.me/?text=" target="_blank" rel="noopener">{% icon 'chat' 18 %}WhatsApp</a>
         <a class="btn btn-ghost" id="gPrint" href="#" data-print>{% icon 'print' 18 %}Печать</a>
         <a class="btn btn-ghost" href="{% if sample.journal_id %}{% url 'docflow_journal' sample.journal_id %}{% else %}{% url 'docflow_journals' %}{% endif %}">{% icon 'table' 18 %}Открыть журнал</a>

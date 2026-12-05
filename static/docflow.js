@@ -341,7 +341,7 @@
       // Демо без сервера: PDF и Word собираем в браузере из того, что введено, на выбранном бланке
       var doc = letterDoc(), t = tpl(), num = doc.number || 'b-n';
       if (ed) doc.marks = ed.marks();
-      ['#gPdf', '#gDocx', '#gPrint'].forEach(function (id) { var a = $(id); a.removeAttribute('href'); a.hidden = false; });
+      ['#gPdf', '#gDocx', '#gJpg', '#gPrint'].forEach(function (id) { var a = $(id); if (a) { a.removeAttribute('href'); a.hidden = false; } });
       window.PBBlank.pdfBlob(doc).then(function (b) {
         var u = URL.createObjectURL(b); $('#gPdf').href = u; $('#gPrint').href = u;
         $('#gPdf').setAttribute('download', 'Письмо ' + num + '.pdf');
@@ -349,6 +349,10 @@
       window.PBBlank.docxBlob(doc, t && t.dataset.docxSrc).then(function (b) {
         $('#gDocx').href = URL.createObjectURL(b); $('#gDocx').setAttribute('download', 'Письмо ' + num + '.docx');
       }).catch(function () { $('#gDocx').hidden = true; });
+      if ($('#gJpg')) window.PBBlank.jpegBlob(Object.assign({}, doc)).then(function (b) {
+        if (!b) { $('#gJpg').hidden = true; return; }
+        $('#gJpg').href = URL.createObjectURL(b); $('#gJpg').setAttribute('download', 'Письмо ' + num + '.jpg');
+      }, function () { $('#gJpg').hidden = true; });
       $$('fieldset[data-step]', gen).forEach(function (f) { f.hidden = true; });
       $('#gNav').hidden = true; $('#gDone').hidden = false;
       steps.forEach(function (li) { li.classList.remove('on'); li.classList.add('done'); });

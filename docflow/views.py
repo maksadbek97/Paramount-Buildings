@@ -342,6 +342,25 @@ def archive(request):
 
 # ---------------- Карточка ----------------
 
+def download_formats(d, files=None):
+    """Основной файл документа и тот же документ в Word / JPEG (если сформированы) — для одной кнопки «Скачать»:
+    формат выбирается в меню по нажатию. [{url, name, label}]"""
+    if not d.file:
+        return []
+    base = (d.number or d.uid).replace("/", "-")
+    ext = d.file.name.rsplit(".", 1)[-1].lower() if "." in d.file.name else "pdf"
+    out = [{"url": d.file.url, "name": f"{base}.{ext}", "label": ext.upper().replace("JPG", "JPEG")}]
+    files = [f for f in (files if files is not None else d.files.all()) if f.file and f.role != "signed"]
+    files.sort(key=lambda f: (-f.version, -f.id))
+    for e, label in (("docx", "Word"), ("jpg", "JPEG")):
+        if any(x["label"] == label for x in out):
+            continue
+        f = next((f for f in files if f.name.lower().endswith("." + e)), None)
+        if f:
+            out.append({"url": f.file.url, "name": f"{base}.{e}", "label": label})
+    return out
+
+
 @login_required
 def detail(request, pk):
     d = get_object_or_404(_docs().select_related("contract", "parent", "template"), pk=pk)
@@ -392,7 +411,7 @@ def detail(request, pk):
                  ("Гарантия до", f"{d.guarantee_until:%d.%m.%Y}" if d.guarantee_until else "—")]
     files = list(d.files.select_related("author"))
     return _page(request, "all", "docflow/detail.html", {
-        "d": d, "steps": d.steps(), "actions": d.actions(), "approvals": approvals, "related": related,
+        "d": d, "formats": download_formats(d, files), "steps": d.steps(), "actions": d.actions(), "approvals": approvals, "related": related,
         "req": req, "money": money, "files": files, "tasks": d.tasks.select_related("assignee"),
         "recipients": d.recipients.select_related("employee"), "events": d.events.all(),
         "seal_usages": d.seal_usages.select_related("seal", "employee"),

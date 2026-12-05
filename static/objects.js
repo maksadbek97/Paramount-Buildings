@@ -9,6 +9,35 @@
     set: function (k, v) { try { sessionStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* приватный режим */ } }
   };
 
+  /* ---------- Одна кнопка «Скачать»: формат выбирается в меню только по нажатию ---------- */
+  function closeDl(except) {
+    $$('[data-dlm]').forEach(function (m) {
+      if (m === except) return;
+      var p = $('[data-dlm-pop]', m), b = $('[data-dlm-btn]', m);
+      if (p) p.hidden = true; if (b) b.setAttribute('aria-expanded', 'false');
+    });
+  }
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-dlm-btn]');
+    if (btn) {
+      e.preventDefault();
+      var m = btn.closest('[data-dlm]'), p = $('[data-dlm-pop]', m), open = p.hidden;
+      closeDl(m);
+      p.hidden = !open; btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) {
+        m.classList.remove('dlm-up');
+        var r = p.getBoundingClientRect();
+        if (r.bottom > window.innerHeight && r.height < m.getBoundingClientRect().top) m.classList.add('dlm-up');
+        var first = $('a[href]:not([hidden])', p); if (first) first.focus();
+      }
+      return;
+    }
+    var item = e.target.closest('[data-dlm-pop] a');
+    if (item) { setTimeout(function () { closeDl(); }, 0); return; }
+    if (!e.target.closest('[data-dlm]')) closeDl();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDl(); });
+
   /* ---------- Подтверждение действий (приостановить, архив и т.п.) ---------- */
   var TEXTS = {
     pause: ['Приостановить объект?', 'Работы, заявки и задачи сохранятся. Объект можно будет возобновить в любой момент.', true, 'Приостановить'],

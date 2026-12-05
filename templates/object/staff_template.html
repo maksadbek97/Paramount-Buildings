@@ -4,7 +4,7 @@
 <div class="fpage">
 <nav class="crumbs" aria-label="Навигация"><a href="{% url 'object_detail' obj.pk %}">{{ obj.name }}</a><span>/</span><a href="{{ back }}">{{ w.full_name }}</a><span>/</span><b>{{ label }}</b></nav>
 <div class="page-head"><div class="titles"><h1>{{ label }} — по шаблону</h1>
-  <div class="sub">{{ w.full_name }}{% if w.position %} · {{ w.position }}{% endif %} · объект «{{ obj.name }}». Заполните поля — текст документа соберётся сам. Перед сохранением его можно поправить.</div></div></div>
+  <div class="sub">{{ w.full_name }}{% if w.position %} · {{ w.position }}{% endif %} · объект «{{ obj.name }}». Заполните поля — текст соберётся сам, его можно поправить. Сформированный документ — бланк для сотрудника: по нему он пишет и подписывает документ. В журнал бланк не регистрируется.</div></div></div>
 
 {% if not tpl %}
 <section class="form-card wide st-tpl-empty">
@@ -18,7 +18,6 @@
 </section>
 {% else %}
 <form method="post" class="form-card wide st-tpl-form" id="stTplForm" novalidate data-blank="template"{% if DEMO %} data-demo="1"{% endif %}>{% csrf_token %}
-  <input type="hidden" name="number_preview" value="{{ number }}">
   <input type="hidden" name="doc_date" value="{{ today|date:'Y-m-d' }}">
   <div class="st-tpl-bar">
     {% if templates|length > 1 %}<div class="st-tpl-pick" role="tablist" aria-label="Шаблон">{% for t in templates %}<a class="chip{% if t.pk == tpl.pk %} on{% endif %}" href="{% url 'object_staff_template_one' obj.pk w.pk kind t.pk %}">{{ t.name }}</a>{% endfor %}</div>
@@ -41,7 +40,7 @@
         {% if f.type == 'object' %}<select id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="object">{% for o in objects_list %}<option value="{{ o.pk }}"{% if f.value == o.pk|stringformat:"s" %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select>
         {% elif f.type == 'person' %}<select id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="person"><option value="">— выберите —</option>{% for e in people %}<option value="{{ e.pk }}"{% if f.value == e.pk|stringformat:"s" %} selected{% endif %}>{{ e.full_name }}{% if e.position %} — {{ e.position }}{% endif %}</option>{% endfor %}</select>
         {% elif f.type == 'date' %}<input type="date" id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="date" value="{{ f.value }}">
-        {% elif f.type == 'number' %}<input id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="number" value="{{ f.value }}" readonly><div class="help">Присваивается автоматически по журналу регистрации при сохранении (сейчас — предварительно).</div>
+        {% elif f.type == 'number' %}<input id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="number" value="{{ f.value }}" readonly><div class="help">Бланк не регистрируется — номер получит подписанный файл, когда его загрузят в карточку документа.</div>
         {% elif f.type == 'company' or f.type == 'salary' %}<input id="f_{{ f.key }}" data-key="{{ f.key }}" data-type="{{ f.type }}" value="{{ f.value }}" readonly><div class="help">{% if f.type == 'company' %}Из настроек организации — вручную не вводится.{% else %}Оклад вручную не указывается.{% endif %}</div>
         {% else %}<input id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="{{ f.type }}" value="{{ f.value }}" autocomplete="off"{% if f.type == 'city' %} list="stCities"{% endif %}>{% endif %}
       </div>
@@ -77,8 +76,8 @@
 <section class="form-card wide" id="pbOrder" hidden>
   <div class="fgroup solo"><div class="fgrid"><div class="field wide">
     <h3>Предпросмотр документа</h3>
-    <p class="muted">Так документ будет выглядеть в PDF, Word и JPEG{% if tpl.blank != 'plain' %} — на фирменном бланке{% endif %}. Номер <b>{{ number|default:"—" }}</b> присваивается при сохранении (сейчас — предварительно). {% if by_hand %}Документ подписывает сам сотрудник от руки — подпись директора и печать по умолчанию не ставятся.{% else %}Снимите галочку, если подпись или печать не нужны; их можно перетащить на листе.{% endif %}</p>
-    <p class="muted small">После создания документ получит статус «Создан» и запись в Едином журнале. Распечатайте его, получите подпись сотрудника и загрузите подписанный скан в карточке документа.</p>
+    <p class="muted">Так документ будет выглядеть в PDF, Word и JPEG{% if tpl.blank != 'plain' %} — на фирменном бланке{% endif %}. {% if by_hand %}Документ подписывает сам сотрудник от руки — подпись директора и печать по умолчанию не ставятся.{% else %}Снимите галочку, если подпись или печать не нужны; их можно перетащить на листе.{% endif %}</p>
+    <p class="muted small">Это бланк для сотрудника — он не регистрируется. Распечатайте его, сотрудник заполняет и подписывает, затем загрузите подписанный файл в карточке документа: он получит рег. номер и попадёт в Единый журнал.</p>
     <div class="pb-stampbar">
       <label class="pb-chk"><input type="checkbox" id="pbUseSign"{% if not by_hand %} checked{% endif %}> {% icon 'pen' 18 %}Подпись</label>
       <label class="pb-chk"><input type="checkbox" id="pbUseSeal"{% if not by_hand %} checked{% endif %}> {% icon 'stamp' 18 %}Печать</label>
@@ -87,9 +86,15 @@
     </div>
     <div class="st-pages" id="stPages"></div>
     <div class="df-done-grid st-dl">
-      <a class="btn btn-primary" id="pbOrderPdf" href="#" download>{% icon 'download' 18 %}Скачать PDF</a>
-      <a class="btn btn-ghost" id="pbOrderDocx" href="#" download>{% icon 'download' 18 %}Скачать Word</a>
-      <a class="btn btn-ghost" id="pbOrderJpg" href="#" download>{% icon 'download' 18 %}Скачать JPEG</a>
+      <div class="dlm" data-dlm>
+        <button type="button" class="btn btn-primary" data-dlm-btn aria-haspopup="true" aria-expanded="false">{% icon 'download' 18 %}Скачать</button>
+        <div class="dlm-pop" data-dlm-pop role="menu" hidden>
+          <div class="dlm-h">В каком формате скачать?</div>
+          <a role="menuitem" id="pbOrderPdf" href="#" download>{% icon 'file' 16 %}PDF</a>
+          <a role="menuitem" id="pbOrderDocx" href="#" download>{% icon 'file' 16 %}Word</a>
+          <a role="menuitem" id="pbOrderJpg" href="#" download>{% icon 'file' 16 %}JPEG</a>
+        </div>
+      </div>
       <a class="btn btn-ghost" id="pbOrderPrint" href="#">{% icon 'print' 18 %}Печать</a>
     </div>
   </div></div></div>

@@ -91,14 +91,15 @@ def _generate(req, user, emp, what):
     EmployeeDocument.objects.create(employee=emp, kind=what, document=doc, doc_date=emp.hired_at, title=title)
 
 
-# Заявления по шаблону с полным циклом: кто на каком шаге (остальные заявления — просто сканы)
-APPLICATION_FLOW = {"Жумабаев Ерлан Серикович": "registered", "Касымов Нурлан Маратович": "signed",
-                    "Ахметова Айгерим Бакытовна": "awaiting", "Ибраев Руслан Ержанович": "created"}
+# Заявления по шаблону: у кого подписанный файл уже загружен и зарегистрирован, у кого есть только бланк
+# (остальные заявления — просто сканы)
+APPLICATION_FLOW = {"Жумабаев Ерлан Серикович": "registered", "Касымов Нурлан Маратович": "registered",
+                    "Ахметова Айгерим Бакытовна": "created", "Ибраев Руслан Ержанович": "created"}
 
 
 def _application(user, emp, step):
-    """Заявление о приёме — по шаблону, как кнопкой «Создать заявление», и дальше по шагам: печать,
-    загрузка подписанного скана, регистрация."""
+    """Заявление о приёме — по шаблону, как кнопкой «Сформировать заявление»; у части сотрудников загружен
+    подписанный файл (он зарегистрирован в Едином журнале)."""
     from django.core.files.uploadedfile import SimpleUploadedFile
 
     from company.models import Company
@@ -118,13 +119,9 @@ def _application(user, emp, step):
     req.user = user
     edoc = staffflow.create(template=tpl, worker=emp, text=text, user=user, request=req,
                             doc_date=emp.hired_at - timedelta(days=3))
-    if step != "created":
-        staffflow.track(edoc, "print", user)
-    if step in ("signed", "registered"):
+    if step == "registered":
         scan = SimpleUploadedFile("scan.png", scan_png("application", emp.full_name, emp.hired_at - timedelta(days=3)))
         staffflow.upload_signed(edoc, scan, user)
-    if step == "registered":
-        staffflow.set_status(edoc, "registered", user)
     return True
 
 
