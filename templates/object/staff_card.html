@@ -20,20 +20,21 @@
 
 <div class="st-progress {% if missing %}warn{% else %}ok{% endif %}">
   {% if missing %}{% icon 'flag' 18 %}<span><b>Комплект: {{ done_n }} из {{ req_n }}.</b> Не хватает: {{ missing|join:", " }}.</span>
-  {% else %}{% icon 'check' 18 %}<span><b>Комплект документов полный</b> — все {{ req_n }} обязательных документа на месте.</span>{% endif %}
+  {% else %}{% icon 'check' 18 %}<span><b>Комплект документов полный</b> — все обязательные документы ({{ req_n }}) на месте.</span>{% endif %}
 </div>
 
 <div class="st-slots">
 {% for s in slots %}
   <section class="card st-slot{% if s.docs %} has{% elif s.required %} need{% endif %}">
     <header><h3>{{ s.label }}</h3>{% if s.docs %}<span class="st-chip ok">✓ есть</span>{% elif s.required %}<span class="st-chip no">нужно</span>{% endif %}</header>
+    {% if s.term and not s.docs %}<p class="muted small">При загрузке укажите «Действует до» — система подскажет, когда продлевать.</p>{% endif %}
     {% for d in s.docs %}{% with f=d.main_file %}
     <div class="st-doc">
       {% if f and d.is_image %}<a class="st-thumb" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}"><img src="{{ f.url }}" alt="{{ d }}" loading="lazy"></a>
       {% else %}<span class="st-thumb st-ext">{{ d.ext|upper|default:"—" }}</span>{% endif %}
       <div class="st-doc-b">
         <b>{{ d }}</b>
-        <small class="muted block">от {{ d.doc_date|date:"d.m.Y" }}{% if d.valid_until %} · <span class="{% if d.expired %}bad{% endif %}">до {{ d.valid_until|date:"d.m.Y" }}{% if d.expired %} — просрочен{% endif %}</span>{% endif %}</small>
+        <small class="muted block">от {{ d.doc_date|date:"d.m.Y" }}{% if d.valid_until %} · <span class="{% if d.expired %}bad{% elif d.expiring %}warn-t{% endif %}">до {{ d.valid_until|date:"d.m.Y" }}{% if d.expired %} — просрочен{% elif d.expiring %} — скоро истекает{% endif %}</span>{% endif %}</small>
         {% if d.reg_number %}<small class="block">Рег. № <a href="{% url 'docflow_detail' d.document_id %}"><b>{{ d.reg_number }}</b></a> · в Едином журнале</small>{% else %}<small class="muted block">не зарегистрирован</small>{% endif %}
         {% if f %}<div class="st-doc-a"><a class="btn-dl" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}">{% icon 'eye' 15 %}Просмотр</a><a class="btn-dl" href="{{ f.url }}" download>{% icon 'download' 15 %}Скачать</a></div>{% endif %}
       </div>

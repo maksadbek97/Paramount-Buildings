@@ -301,6 +301,42 @@ class ObjectMedia(models.Model):
         return self.file.name.lower().rsplit(".", 1)[-1] in ("mp4", "mov", "webm")
 
 
+class FileDocMixin:
+    """Общее у документов с файлом (сотрудника и ОТ и ТБ объекта): файл, просмотр, рег. номер, срок."""
+
+    @property
+    def main_file(self):
+        """Файл для просмотра и скачивания: загруженный или созданный документ (PDF)."""
+        if self.file:
+            return self.file
+        if self.document_id and self.document.file:
+            return self.document.file
+        return None
+
+    @property
+    def ext(self):
+        f = self.main_file
+        name = f.name if f else ""
+        return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+    @property
+    def is_image(self):
+        return self.ext in ("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp")
+
+    @property
+    def reg_number(self):
+        return self.document.number if self.document_id else ""
+
+    @property
+    def expired(self):
+        return bool(self.valid_until and self.valid_until < date.today())
+
+    @property
+    def expiring(self):
+        """Срок истекает в ближайшие 30 дней — пора продлевать."""
+        return bool(self.valid_until and not self.expired and (self.valid_until - date.today()).days <= 30)
+
+
 class SiteEmployee(models.Model):
     """Сотрудник объекта. У каждого объекта свой список сотрудников и свои кадровые документы:
     один и тот же человек на двух объектах — две отдельные карточки со своими документами."""
@@ -346,9 +382,10 @@ class SiteEmployee(models.Model):
         for kind, label in EmployeeDocument.Kind.choices:
             docs = have.get(kind, [])
             required = kind in EmployeeDocument.REQUIRED
-            if docs or required or kind == "other":
+            if docs or kind in EmployeeDocument.SHOWN or kind == "other":
                 out.append({"kind": kind, "label": label, "docs": docs, "required": required,
-                            "generate": kind in EmployeeDocument.GENERATED})
+                            "generate": kind in EmployeeDocument.GENERATED,
+                            "term": kind in EmployeeDocument.WITH_TERM})
         return out
 
     @property
@@ -358,21 +395,27 @@ class SiteEmployee(models.Model):
                 if kind in EmployeeDocument.REQUIRED and kind not in have]
 
 
-class EmployeeDocument(models.Model):
+class EmployeeDocument(FileDocMixin, models.Model):
     """Документ сотрудника объекта: скан, фото или файл — или документ, созданный здесь же
     (приказ о приёме, трудовой договор). Если документ зарегистрирован, он есть и в Едином журнале."""
 
     class Kind(models.TextChoices):
-        APPLICATION = "application", "Заявление от работника"
+        APPLICATION = "application", "Заявление на работу"
         ORDER = "order", "Приказ о приёме"
         CONTRACT = "contract", "Трудовой договор"
-        MED075 = "med075", "Медицинская справка 075"
+        MED075 = "med075", "Мед. справка 075 (с флюорографией)"
         ID_CARD = "id_card", "Удостоверение личности"
-        DIPLOMA = "diploma", "Диплом / удостоверение по профессии"
+        DIPLOMA = "diploma", "Квалификационное удостоверение по профессии"
+        PROM = "prom_safety", "Удостоверение по промышленной безопасности"
+        FIRE = "fire_min", "Удостоверение по пожарно-техническому минимуму"
+        ELECTRO = "electro", "Удостоверение по электробезопасности (до 1000 В)"
         SAFETY = "safety", "Инструктаж и допуск по охране труда"
         OTHER = "other", "Другой документ"
 
-    REQUIRED = ("application", "order", "contract", "med075", "id_card")
+    # Список «Необходимые журналы, документы и приказы по ОТ и ТБ» (пп. 4–7, 9–12) + удостоверение личности
+    REQUIRED = ("application", "order", "contract", "med075", "id_card", "diploma", "prom_safety", "fire_min")
+    SHOWN = REQUIRED + ("electro",)  # электробезопасность — для тех, кто работает с электроустановками
+    WITH_TERM = ("med075", "diploma", "prom_safety", "fire_min", "electro", "safety")  # у документа есть срок
     GENERATED = ("order", "contract")  # можно создать прямо в карточке сотрудника на фирменном бланке
 
     employee = models.ForeignKey(SiteEmployee, verbose_name="Сотрудник", on_delete=models.CASCADE,
@@ -396,29 +439,53 @@ class EmployeeDocument(models.Model):
     def __str__(self):
         return self.title or self.get_kind_display()
 
-    @property
-    def main_file(self):
-        """Файл для просмотра и скачивания: загруженный или созданный документ (PDF)."""
-        if self.file:
-            return self.file
-        if self.document_id and self.document.file:
-            return self.document.file
-        return None
 
-    @property
-    def ext(self):
-        f = self.main_file
-        name = f.name if f else ""
-        return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+class ObjectSafetyDoc(FileDocMixin, models.Model):
+    """Документ по охране труда и технике безопасности на уровне объекта: журналы инструктажей,
+    договор страхования работников, приказы по ТБ на ответственных. Файл — скан, фото или PDF."""
 
-    @property
-    def is_image(self):
-        return self.ext in ("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp")
+    class Kind(models.TextChoices):
+        J_INTRO = "j_intro", "Журнал вводного инструктажа"
+        J_WORK = "j_work", "Журнал инструктажа на рабочем месте"
+        J_FIRE = "j_fire", "Журнал инструктажа по пожарной безопасности"
+        INSURANCE = "insurance", "Договор страхования работников"
+        O_CHIEF = "o_chief", "Приказ по ТБ на начальника участка"
+        O_FOREMAN = "o_foreman", "Приказ по ТБ на прорабов"
+        O_ENGINEER = "o_engineer", "Приказ по ТБ на инженера ОТ и ТБ"
+        O_MECH = "o_mech", "Приказ по ТБ на главного механика"
+        OTHER = "other", "Другой документ по ОТ и ТБ"
 
-    @property
-    def reg_number(self):
-        return self.document.number if self.document_id else ""
+    REQUIRED = ("j_intro", "j_work", "j_fire", "insurance", "o_chief", "o_foreman", "o_engineer")
+    HINTS = {"insurance": "Страхование здоровья работника при исполнении трудовых обязанностей",
+             "o_mech": "Если на объекте есть главный механик"}
+    WITH_TERM = ("insurance",)
 
-    @property
-    def expired(self):
-        return bool(self.valid_until and self.valid_until < date.today())
+    construction_object = models.ForeignKey(ConstructionObject, verbose_name="Объект", on_delete=models.CASCADE,
+                                            related_name="safety_docs")
+    kind = models.CharField("Вид документа", max_length=12, choices=Kind.choices, default=Kind.OTHER)
+    title = models.CharField("Название", max_length=200, blank=True,
+                             help_text="Необязательно. Например: журнал № 2, страховая компания «…»")
+    file = models.FileField("Файл (фото, скан, PDF, Word)", upload_to="safety/%Y/", blank=True)
+    doc_date = models.DateField("Дата документа", default=date.today)
+    valid_until = models.DateField("Действует до", null=True, blank=True,
+                                   help_text="Для договора страхования — система подсветит окончание")
+    document = models.ForeignKey("docflow.Document", verbose_name="Документ в журнале", null=True, blank=True,
+                                 on_delete=models.SET_NULL, related_name="safety_docs")
+    uploaded_at = models.DateTimeField("Загружен", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Документ по ОТ и ТБ объекта"
+        verbose_name_plural = "Документы по ОТ и ТБ объектов"
+        ordering = ["kind", "-doc_date", "-id"]
+
+    def __str__(self):
+        return self.title or self.get_kind_display()
+
+    @classmethod
+    def slots(cls, obj):
+        have = {}
+        for d in obj.safety_docs.select_related("document"):
+            have.setdefault(d.kind, []).append(d)
+        return [{"kind": k, "label": label, "docs": have.get(k, []), "required": k in cls.REQUIRED,
+                 "hint": cls.HINTS.get(k, ""), "term": k in cls.WITH_TERM}
+                for k, label in cls.Kind.choices]

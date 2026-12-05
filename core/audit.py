@@ -34,7 +34,8 @@ def object_of(instance):
     from objects.models import ConstructionObject
     if isinstance(instance, ConstructionObject):
         return instance
-    for path in ("construction_object", "contract.construction_object", "assignment.contract.construction_object"):
+    for path in ("construction_object", "contract.construction_object", "assignment.contract.construction_object",
+                 "employee.construction_object"):
         obj = instance
         try:
             for part in path.split("."):

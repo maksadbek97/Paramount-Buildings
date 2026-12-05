@@ -19,6 +19,7 @@
 <div class="list">
   <div class="row"><span class="ico">{{ user.get_username|first|upper }}</span><div class="body"><div class="title">{{ user.get_username }}</div></div></div>
   {% if user.is_staff and not DEMO %}<a class="row" href="{% url 'admin:index' %}"><span class="ico">{% icon 'settings' 20 %}</span><div class="body"><div class="title">Админ-панель</div><div class="meta">Для редких настроек</div></div></a>{% endif %}
+  {% if user.is_superuser and not DEMO %}<a class="row" href="{% url 'backup' %}"><span class="ico">{% icon 'download' 20 %}</span><div class="body"><div class="title">Резервная копия</div><div class="meta">Все данные и файлы — для переноса на сервер</div></div></a>{% endif %}
   {% if not DEMO %}<form method="post" action="{% url 'logout' %}" style="margin:0">{% csrf_token %}<button class="row" style="width:100%;background:none;border:0;font:inherit;cursor:pointer;text-align:left"><span class="ico out">{% icon 'logout' 20 %}</span><div class="body"><div class="title">Выйти</div></div></button></form>{% endif %}
 </div>
 {% endblock %}

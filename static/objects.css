@@ -431,3 +431,6 @@ a.st { text-decoration: none; }
   .uj-table td:nth-child(5) { min-width: 260px; }
   .uj-file a { display: flex; margin: 2px 0; white-space: nowrap; }
 }
+.sf-doc { margin: 2px 0; font-size: 14px; }
+.sf-table td:first-child { min-width: 240px; }
+.card.flat .sf-note { padding: 0 18px; }

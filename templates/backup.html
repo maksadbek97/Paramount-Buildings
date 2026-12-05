@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}Резервная копия · Paramount Buildings{% endblock %}
+{% block content %}
+<div class="page-head"><div class="titles"><h1>Резервная копия и перенос на сервер</h1><div class="sub">Все данные системы — объекты, операции, сотрудники, документы, финансы, история изменений — и все загруженные файлы в одном ZIP-архиве.</div></div></div>
+<div class="row2">
+  <section class="card">
+    <header><h3>Что сейчас хранится</h3></header>
+    <dl class="reqs">{% for k, v in stats %}<dt>{{ k }}</dt><dd>{{ v }}</dd>{% endfor %}
+      <dt>База данных</dt><dd><code>{{ db }}</code></dd><dt>Папка файлов</dt><dd><code>{{ media }}</code></dd></dl>
+    <p class="muted small">Каждое сохранение сразу пишется в базу, каждое изменение по объекту — в журнал изменений (кто, когда, было → стало). Ничего не хранится только в браузере.</p>
+  </section>
+  <section class="card">
+    <header><h3>Скачать копию</h3></header>
+    <p>Архив можно хранить у себя и загрузить на новом сервере — система откроется со всеми данными и файлами.</p>
+    <a class="btn btn-primary btn-lg" href="?download=1">{% icon 'download' 18 %}Скачать резервную копию (ZIP)</a>
+    <h4>Перенос на новый сервер</h4>
+    <ol class="small">
+      <li>Установите систему: <code>pip install -r requirements.txt</code></li>
+      <li>Загрузите архив: <code>python manage.py import_data paramount-backup-….zip</code> (миграции применятся сами)</li>
+      <li>Запустите сервер. Логины и пароли пользователей переносятся вместе с данными.</li>
+    </ol>
+    <p class="muted small">Копию можно сделать и командой <code>python manage.py export_data</code>.</p>
+  </section>
+</div>
+{% endblock %}

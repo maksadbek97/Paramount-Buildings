@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw
 from core.demo_pdf import font
 
 from . import staffdocs
-from .models import ConstructionObject, EmployeeDocument, SiteEmployee
+from .models import ConstructionObject, EmployeeDocument, ObjectSafetyDoc, SiteEmployee
 
 SCAN_TITLES = {
     "application": ("ЗАЯВЛЕНИЕ", "Прошу принять меня на работу"),
@@ -20,6 +20,13 @@ SCAN_TITLES = {
     "id_card": ("УДОСТОВЕРЕНИЕ ЛИЧНОСТИ", "Республика Казахстан"),
     "diploma": ("УДОСТОВЕРЕНИЕ", "о присвоении квалификации"),
     "safety": ("ЖУРНАЛ ИНСТРУКТАЖА", "вводный инструктаж по охране труда"),
+    "prom_safety": ("УДОСТОВЕРЕНИЕ", "по промышленной безопасности"),
+    "fire_min": ("УДОСТОВЕРЕНИЕ", "по пожарно-техническому минимуму"),
+    "electro": ("УДОСТОВЕРЕНИЕ", "по электробезопасности до 1000 В"),
+    "j_intro": ("ЖУРНАЛ", "регистрации вводного инструктажа"),
+    "j_work": ("ЖУРНАЛ", "инструктажа на рабочем месте"),
+    "insurance": ("ДОГОВОР СТРАХОВАНИЯ", "работника от несчастных случаев"),
+    "o_chief": ("ПРИКАЗ", "о назначении ответственного по ТБ"),
 }
 
 
@@ -91,9 +98,9 @@ def seed():
     people = {
         "ATL-01": [
             ("Жумабаев Ерлан Серикович", "880412300517", "Каменщик", "+7 701 455 12 30", -58, 380000,
-             ["application", "order", "contract", "med075", "id_card", "safety"]),
+             ["application", "order", "contract", "med075", "id_card", "diploma", "prom_safety", "fire_min"]),
             ("Касымов Нурлан Маратович", "910923301288", "Электромонтажник", "+7 705 118 44 02", -40, 420000,
-             ["application", "order", "med075", "id_card"]),
+             ["application", "order", "med075", "id_card", "electro", "fire_min"]),
             ("Ахметова Айгерим Бакытовна", "950215400631", "Мастер участка", "+7 777 302 19 55", -21, 520000,
              ["application", "id_card"]),
         ],
@@ -117,9 +124,22 @@ def seed():
                     continue
                 when = hired - timedelta(days=2)
                 edoc = EmployeeDocument(employee=emp, kind=k, doc_date=when,
-                                        valid_until=when + timedelta(days=365) if k == "med075" else None)
+                                        valid_until=when + timedelta(days=365 if k == "med075" else 3 * 365)
+                                        if k in EmployeeDocument.WITH_TERM else None)
                 edoc.file.save(f"{k}-{emp.pk}.png", ContentFile(scan_png(k, name, when)), save=False)
                 edoc.save()
                 if k in staffdocs.REGISTER_BY_DEFAULT:
                     staffdocs.register(edoc, user)
                     edoc.document.__class__.objects.filter(pk=edoc.document_id).update(reg_date=when)
+
+    # документы ОТ и ТБ объекта Atlant: журналы, договор страхования, приказ на начальника участка
+    obj = ob.get("ATL-01")
+    if obj:
+        for k, days in (("j_intro", -60), ("j_work", -60), ("insurance", -55), ("o_chief", -58)):
+            when = today + timedelta(days=days)
+            d = ObjectSafetyDoc(construction_object=obj, kind=k, doc_date=when,
+                                valid_until=when + timedelta(days=365) if k == "insurance" else None)
+            d.file.save(f"{k}-{obj.pk}.png", ContentFile(scan_png(k, obj.name, when)), save=False)
+            d.save()
+            if k in staffdocs.SAFETY_REGISTER_BY_DEFAULT:
+                staffdocs.register(d, user)

@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import os
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -20,12 +21,17 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = "django-insecure-%(hoexj#-ivmm73pc_2$!6xu07lht$7@a)$q2!n95^sj0b8f51"
+SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "django-insecure-%(hoexj#-ivmm73pc_2$!6xu07lht$7@a)$q2!n95^sj0b8f51")
 
 # SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+DEBUG = os.environ.get("DJANGO_DEBUG", "1") != "0"
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()]
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get("DJANGO_CSRF_ORIGINS", "").split(",") if o.strip()]
+
+# Все данные системы — в одной папке: база (db.sqlite3) и загруженные файлы (media/). При переезде на другой
+# сервер достаточно перенести эту папку или архив «Резервной копии» (python manage.py export_data).
+DATA_DIR = Path(os.environ.get("PB_DATA_DIR", BASE_DIR))
 
 
 # Application definition
@@ -85,7 +91,8 @@ WSGI_APPLICATION = "config.wsgi.application"
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
-        "NAME": BASE_DIR / "db.sqlite3",
+        "NAME": DATA_DIR / "db.sqlite3",
+        "OPTIONS": {"timeout": 20},  # несколько человек сохраняют одновременно — ждём, а не падаем
     }
 }
 
@@ -128,7 +135,7 @@ STATIC_URL = "static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_ROOT = DATA_DIR / "media"
 
 LOGIN_URL = "login"
 LOGIN_REDIRECT_URL = "dashboard"

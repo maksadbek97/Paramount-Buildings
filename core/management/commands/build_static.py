@@ -85,6 +85,10 @@ def object_pages():
         for sub in ["", "edit/"] + [f"upload/{k}/" for k in EmployeeDocument.Kind.values] + \
                 [f"create/{k}/" for k in EmployeeDocument.GENERATED]:
             pages[base + sub] = base + sub
+    from objects.models import ObjectSafetyDoc
+    for pk in ConstructionObject.objects.values_list("pk", flat=True):  # документы ОТ и ТБ объекта
+        for k in ObjectSafetyDoc.Kind.values:
+            pages[f"/objects/{pk}/safety/upload/{k}/"] = f"/objects/{pk}/safety/upload/{k}/"
     for name, model in [("purchases", PurchaseRequest), ("reports", DailyReport), ("remarks", Remark),
                         ("contracts", WorkContract)]:
         for pk in model.objects.values_list("pk", flat=True):

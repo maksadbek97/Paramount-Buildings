@@ -6,6 +6,17 @@
 </div>
 {% if expired or expiring %}<div class="obnote {% if expired %}bad{% else %}warn{% endif %}">{% icon 'alert' 18 %}<span>{% if expired %}<b>Просрочены допуски: {{ expired }}.</b> Работников без действующего допуска нельзя ставить на эти работы.{% endif %}{% if expiring %} Истекают в ближайшие 2 недели: {{ expiring }}.{% endif %}</span></div>{% endif %}
 <section class="card flat">
+  <header><h3>Обязательные журналы, договор страхования и приказы по ТБ</h3><span class="muted">{{ slots_done }} из {{ slots_req }}</span></header>
+  {% if slots_missing %}<p class="small warn-t sf-note">Не хватает: {{ slots_missing|join:", " }}.</p>{% else %}<p class="small ok sf-note">Все обязательные документы объекта на месте.</p>{% endif %}
+  <table class="otable sf-table"><thead><tr><th>Документ</th><th>Файлы</th><th></th></tr></thead>
+  <tbody>{% for x in slots %}<tr>
+    <td data-label="Документ"><b>{{ x.label }}</b>{% if x.hint %}<small class="muted block">{{ x.hint }}</small>{% endif %}{% if x.docs %} <span class="st-chip ok">✓ есть</span>{% elif x.required %} <span class="st-chip no">нужно</span>{% endif %}</td>
+    <td data-label="Файлы">{% for d in x.docs %}<div class="sf-doc">{% with f=d.main_file %}{% if f %}<a href="{{ f.url }}" data-preview data-name="{{ d }} — {{ obj.name }}">{% icon 'eye' 14 %} {{ d }}</a>{% else %}{{ d }}{% endif %}{% endwith %}<small class="muted"> · от {{ d.doc_date|date:"d.m.Y" }}{% if d.valid_until %} · <span class="{% if d.expired %}bad{% elif d.expiring %}warn-t{% endif %}">до {{ d.valid_until|date:"d.m.Y" }}{% if d.expired %} — истёк{% endif %}</span>{% endif %}{% if d.reg_number %} · № <a href="{% url 'docflow_detail' d.document_id %}">{{ d.reg_number }}</a>{% endif %}</small>{% with f=d.main_file %}{% if f %} <a class="small" href="{{ f.url }}" download>{% icon 'download' 13 %}Скачать</a>{% endif %}{% endwith %}</div>{% empty %}<span class="muted">—</span>{% endfor %}</td>
+    <td class="r"><a class="btn-dl" href="{% url 'object_safety_upload' obj.pk x.kind %}">{% icon 'camera' 15 %}{% if x.docs %}Ещё{% else %}Загрузить{% endif %}</a></td>
+  </tr>{% endfor %}</tbody></table>
+  <p class="foot-note">Документы по сотрудникам (заявление, приказ о приёме, трудовой договор, мед. справка 075, удостоверения по профессии, промышленной, пожарной и электробезопасности) — во вкладке <a href="{% url 'object_tab' obj.pk 'staff' %}">«Сотрудники»</a>, в карточке каждого сотрудника.</p>
+</section>
+<section class="card flat">
   <header><h3>Инструктажи</h3><span class="muted">{{ briefings|length }}</span></header>
   {% if briefings %}<table class="otable"><thead><tr><th>Дата</th><th>Инструктаж</th><th>Участники</th><th>Инструктирующий</th><th>Подтверждение</th></tr></thead>
   <tbody>{% for i in briefings %}<tr><td data-label="Дата" class="nowrap">{{ i.date|date:"d.m.Y" }}</td><td data-label="Инструктаж"><b>{{ i.title }}</b></td><td data-label="Участники">{{ i.participants|truncatechars:80|default:"—" }}</td><td data-label="Инструктирующий">{{ i.instructor|default:"—" }}</td><td data-label="Подтверждение">{% if i.confirmed %}<span class="st st-received">Подтверждено</span>{% else %}<span class="st st-new">Ждёт подписи</span>{% endif %}</td></tr>{% endfor %}</tbody></table>

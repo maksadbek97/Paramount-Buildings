@@ -45,6 +45,7 @@
     <div class="drop right umenu">
       <div class="uhead"><b>{% if user.last_name %}{{ user.last_name }} {{ user.first_name }}{% else %}{{ user.get_username }}{% endif %}</b><small>{% if user.is_superuser %}Руководитель{% else %}{{ user.groups.all.0.name|default:"Сотрудник" }}{% endif %}</small></div>
       <a href="{% url 'profile' %}">{% icon 'users' 18 %}Профиль</a>
+      {% if user.is_superuser and not DEMO %}<a href="{% url 'backup' %}">{% icon 'download' 18 %}Резервная копия</a>{% endif %}
       {% if user.is_staff and not DEMO %}<a href="{% url 'admin:index' %}">{% icon 'settings' 18 %}Админ-панель</a>{% endif %}
       <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button>{% icon 'logout' 18 %}Выйти</button></form>
     </div>
