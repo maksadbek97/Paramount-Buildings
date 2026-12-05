@@ -308,8 +308,50 @@ class BlankTests(TestCase):
                      order_docx(self.order_tpl.file.open("rb").read(), number="1", date_text="22.11.2026",
                                 title="О проверке", basis="Основание", points=["Пункт"])):
             xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode()
-            self.assertEqual(set(re.findall(r'<w:sz w:val="(\d+)"', xml)), {"24"})
+            rest = re.sub(r"<w:txbxContent>(?:(?!</w:txbxContent>).)*Исп:.*?</w:txbxContent>", "", xml, flags=re.S)
+            self.assertEqual(set(re.findall(r'<w:sz w:val="(\d+)"', rest)), {"24"})  # кроме «Исп:» — 12 pt
             self.assertEqual(set(re.findall(r'w:ascii="([^"]+)"', xml)), {"Arial"})
+
+    def test_executor_line_is_italic_11_and_no_ecp_note(self):
+        import io
+        import re
+        import zipfile
+        from pathlib import Path
+
+        from django.conf import settings
+
+        from . import pdf
+        from .blank_docx import letter_docx
+        # Word на бланке: надпись «Исп: … Тел: …» — 11 pt курсивом, номер бланка — как был, 12 pt
+        data = letter_docx(self.letter_blank, number="1", date_text="22.11.2026", addressee="А", subject="Т",
+                           paragraphs=["П"], executor="Иванов И. И.", executor_phone="+77001112233",
+                           blank_number="000123")
+        xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode()
+        runs = re.findall(r"<w:r\b(?:(?!</w:r>).)*?</w:r>", xml, flags=re.S)
+        for label in ("Исп: Иванов И. И.", "Тел: +77001112233"):
+            mine = [r for r in runs if label in r]
+            self.assertTrue(mine, label)
+            for r in mine:
+                self.assertIn("<w:i/>", r)
+                self.assertEqual(set(re.findall(r'<w:sz w:val="(\d+)"', r)), {"22"})
+        for r in (r for r in runs if ">000123<" in r):
+            self.assertNotIn("<w:i/>", r)
+            self.assertEqual(set(re.findall(r'<w:sz w:val="(\d+)"', r)), {"24"})
+        # Word без бланка: «Исп.» отдельной строкой — тоже 11 pt курсивом
+        data = letter_docx(self.letter_blank, number="1", date_text="22.11.2026", addressee="А", subject="Т",
+                           paragraphs=["П"], executor="Иванов И. И.", letterhead=False)
+        xml = zipfile.ZipFile(io.BytesIO(data)).read("word/document.xml").decode()
+        self.assertIn('<w:i/><w:iCs/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr>'
+                      '<w:t xml:space="preserve">Исп: Иванов И. И.</w:t>', xml)
+        # надписи «Изображение подписи и печати не является ЭЦП» больше нет ни в PDF, ни в предпросмотре
+        src = Path(pdf.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("не является ЭЦП", src)
+        js = next(Path(d) / "blank.js" for d in settings.STATICFILES_DIRS if (Path(d) / "blank.js").exists())
+        self.assertNotIn("не является ЭЦП", js.read_text(encoding="utf-8"))
+        self.assertIn("italic", js.read_text(encoding="utf-8"))
+        company = Company.objects.create(name="ТОО «Paramount Buildings»", bin="210540017144")
+        self.assertTrue(pdf.letter_pdf(company, "1", "22.11.2026", "А", "Т", ["П"], sign=True, seal=True,
+                                       executor="И. И.", executor_phone="+7700").startswith(b"%PDF"))
 
     def test_order_form_builds_preview_from_its_own_blank(self):
         html = self.client.get(reverse("docflow_new", args=["order"])).content.decode()

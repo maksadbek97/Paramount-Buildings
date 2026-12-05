@@ -14,6 +14,7 @@ from core.demo_pdf import font
 
 W, H, M = 1240, 1754, 88
 PT = 25  # 12 pt при 150 dpi: весь текст документа — Arial 12 pt
+EXEC_PT = 23  # строка исполнителя «Исп: … Тел: …» — Arial 11 pt курсивом
 HEAD = 16  # реквизиты в шапке — как на утверждённом бланке
 NAVY, GRAY, INK, ACCENT, SEAL = (11, 31, 77), (110, 120, 140), (40, 48, 66), (0, 160, 230), (36, 74, 170)
 
@@ -142,9 +143,9 @@ def _letterhead(img, d, company):
 
 def _executor(d, executor, phone=""):
     if executor:
-        d.text((M, H - 150), f"Исп: {executor}", font=font(PT), fill=INK)
+        d.text((M, H - 150), f"Исп: {executor}", font=font(EXEC_PT, italic=True), fill=INK)
     if phone:
-        d.text((M, H - 112), f"Тел: {_phone(phone)}", font=font(PT), fill=INK)
+        d.text((M, H - 112), f"Тел: {_phone(phone)}", font=font(EXEC_PT, italic=True), fill=INK)
 
 
 def _signature(d, x, y):
@@ -274,12 +275,6 @@ def _footer(d, note="Образец документа · демо-версия 
     d.text((W // 2, H - 118), note, font=font(PT), fill=GRAY, anchor="mm")
 
 
-def _blank_note(d, note):
-    """Мелкая пометка внизу бланка (например, что изображение подписи — не ЭЦП)."""
-    if note:
-        d.text((W - M, H - 66), note, font=font(PT), fill=GRAY, anchor="ra")
-
-
 def _body(d, y, paragraphs, size=PT, gap=16, indent=True, max_y=H - 470):
     """Абзацы по ширине между полями M и W - M, красная строка; **текст** — жирным, без звёздочек."""
     regular, bold_f = font(size), font(size, True)
@@ -362,7 +357,6 @@ def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signe
     _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img, boxes)
     _executor(d, executor, executor_phone)
     _blank_number(d, blank_number if letterhead else "")
-    _blank_note(d, "Изображение подписи и печати не является ЭЦП" if (sign or seal) else "")
     return _save(img)
 
 
@@ -386,7 +380,6 @@ def order_pdf(company, number, date_text, title, basis, points, signer_pos, sign
     d.text((W - M, y), signer_name, font=font(PT, True), fill=INK, anchor="ra")
     _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img, boxes)
     _blank_number(d, blank_number)
-    _blank_note(d, "Изображение подписи и печати не является ЭЦП" if (sign or seal) else "")
     return _save(img)
 
 
