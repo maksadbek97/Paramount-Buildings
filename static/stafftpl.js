@@ -30,11 +30,11 @@
       var link = card && card.querySelector('a[href*="/template/"]');
       mine.filter(function (r) { return r.kind === kind; }).forEach(function (r) {
         var el = document.createElement('div'); el.className = 'st-doc';
-        el.innerHTML = '<span class="st-thumb st-ext">PDF</span><div class="st-doc-b"><b>' + esc(r.name) + '</b> <span class="dst t-gray" data-sf-chip="loc:' + esc(r.id) + '">Создан</span>' +
+        el.innerHTML = '<span class="st-thumb st-ext">PDF</span><div class="st-doc-b"><b>' + esc(r.name) + '</b> <span class="dst t-gray" data-sf-chip="loc:' + esc(r.id) + '">Не зарегистрирован</span>' +
           '<small class="muted block">от ' + esc(fdate(r.date)) + '</small>' +
-          '<small class="block">Рег. № <b>' + esc(r.number || '—') + '</b> · сохранён в этом браузере (сайт по ссылке)</small>' +
-          '<div class="st-doc-a"><a class="btn-dl" href="doc/local/#id=' + esc(r.id) + '">Карточка документа: печать, подписанный скан, статус</a>' +
-          '<a class="btn-dl" href="' + esc((link ? link.getAttribute('href') : '#') + '#saved=' + r.id) + '">Открыть, скачать PDF / Word / JPEG</a>' +
+          '<small class="block" data-sf-regline="loc:' + esc(r.id) + '">Бланк по шаблону · сохранён в этом браузере (сайт по ссылке)</small>' +
+          '<div class="st-doc-a"><a class="btn-dl" href="doc/local/#id=' + esc(r.id) + '">Скачать бланк / загрузить подписанный файл</a>' +
+          '<a class="btn-dl" href="' + esc((link ? link.getAttribute('href') : '#') + '#saved=' + r.id) + '">Изменить текст</a>' +
           '<button type="button" class="btn-dl" data-st-del="' + esc(r.id) + '">Удалить</button></div></div>';
         box.appendChild(el);
         if (card) { card.classList.add('has'); card.classList.remove('need'); var chip = card.querySelector('.st-chip'); if (chip) { chip.className = 'st-chip ok'; chip.textContent = '✓ есть'; } }
@@ -135,13 +135,8 @@
     var d = $('[data-group="order"] [data-type="date"]', form) || $('[data-type="date"]', form);
     return d && d.value ? d.value : form.elements.doc_date.value;
   }
+  // Бланк по шаблону не регистрируется — номер в нём пустой; номер получит загруженный подписанный файл
   var number = D.number || '';
-  if (demo) { // на сайте по ссылке номер идёт дальше по сохранённым в браузере документам
-    var count = 0, all = load();
-    Object.keys(all).forEach(function (k) { (all[k] || []).forEach(function (r) { if (r.kind === T.kind) count++; }); });
-    var mm = /(\d+)(\D*)$/.exec(number);
-    if (mm && count) number = number.slice(0, mm.index) + String(+mm[1] + count).padStart(mm[1].length, '0') + mm[2];
-  }
 
   /* ---------- Сохранённый в браузере документ (сайт по ссылке): открыть снова ---------- */
   var savedId = (/saved=([\w-]+)/.exec(location.hash) || [])[1], saved = null;
@@ -157,7 +152,6 @@
     numInput.value = number;
     if (!manual) regen();
   }
-  form.elements.number_preview.value = number;
 
   /* ---------- Предпросмотр, PDF, Word, JPEG, печать ---------- */
   var box = $('#pbOrder'), pagesBox = $('#stPages'), useSign = $('#pbUseSign'), useSeal = $('#pbUseSeal');
@@ -243,7 +237,7 @@
     e.preventDefault();
     var x = load(), list = x[T.employee] = x[T.employee] || [];
     var rec = saved || {id: 'S' + Date.now().toString(36), kind: T.kind, created: Date.now()};
-    rec.tpl = tpl.id; rec.name = tpl.name; rec.text = text.value; rec.number = number; rec.date = docDate();
+    rec.tpl = tpl.id; rec.name = tpl.name; rec.text = text.value; rec.number = ''; rec.regPreview = T.reg_preview || ''; rec.date = docDate();
     rec.sign = useSign.checked; rec.seal = useSeal.checked; rec.marks = ed.marks(); rec.author = form.elements.author ? form.elements.author.value : '';
     // для карточки документа, Единого журнала и истории (static/staffflow.js)
     var back0 = $('.form-actions a[href]', form);
@@ -252,7 +246,7 @@
     var dd = doc(); dd.marks = ed.marks(); rec.d = dd;
     if (!saved) list.push(rec);
     if (!store(x)) { toast('Не удалось сохранить: в браузере закончилось место.'); return; }
-    try { sessionStorage.setItem(TOAST, '«' + tpl.name + '» создан, рег. № ' + (number || '—') + '. Распечатайте его, получите подпись сотрудника и загрузите подписанный скан.'); } catch (err) { /* не важно */ }
+    try { sessionStorage.setItem(TOAST, '«' + tpl.name + '» сформирован — скачайте или распечатайте его для сотрудника. В журнал он не регистрируется: зарегистрируется подписанный файл, когда вы его загрузите.'); } catch (err) { /* не важно */ }
     var back = $('.form-actions a[href]', form); // относительная ссылка — сайт по ссылке лежит в подпапке
     var dest = (back ? back.href.split('#')[0] : T.card) + (saved ? '' : 'doc/local/#id=' + rec.id);
     location.href = window.PBCtx ? PBCtx.link(dest) : dest;

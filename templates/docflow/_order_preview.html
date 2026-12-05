@@ -13,8 +13,15 @@
     </div>
     <div class="df-paperwrap df-blankpv"><div class="df-a4 df-a4c"><canvas id="pbOrderCanvas" width="1240" height="1754" role="img" aria-label="{% if blank_data.kind == 'universal' %}Предпросмотр документа{% else %}Приказ на фирменном бланке{% endif %}"></canvas></div></div>
     <div class="df-done-grid">
-      <a class="btn btn-primary" id="pbOrderPdf" href="#" download>{% icon 'download' 18 %}Скачать PDF</a>
-      <a class="btn btn-ghost" id="pbOrderDocx" href="#" download>{% icon 'download' 18 %}Скачать Word</a>
+      <div class="dlm" data-dlm>
+        <button type="button" class="btn btn-primary" data-dlm-btn aria-haspopup="true" aria-expanded="false">{% icon 'download' 18 %}Скачать</button>
+        <div class="dlm-pop" data-dlm-pop role="menu" hidden>
+          <div class="dlm-h">В каком формате скачать?</div>
+          <a role="menuitem" id="pbOrderPdf" href="#" download>{% icon 'file' 16 %}PDF</a>
+          <a role="menuitem" id="pbOrderDocx" href="#" download>{% icon 'file' 16 %}Word</a>
+          <a role="menuitem" id="pbOrderJpg" href="#" download>{% icon 'file' 16 %}JPEG</a>
+        </div>
+      </div>
       <a class="btn btn-ghost" id="pbOrderPrint" href="#" data-print>{% icon 'print' 18 %}Печать</a>
     </div>
   </div></div></div>

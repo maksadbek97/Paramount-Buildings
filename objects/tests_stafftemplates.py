@@ -90,7 +90,9 @@ class StaffTemplateTests(TestCase):
 
     def test_card_offers_upload_or_template(self):
         r = self.client.get(reverse("object_staff_card", args=[self.obj.pk, self.w.pk]))
-        self.assertContains(r, "Создать по шаблону")
+        self.assertContains(r, "Сформировать приказ")
+        self.assertContains(r, "Сформировать по шаблону")
+        self.assertNotContains(r, "Создать по шаблону")
         self.assertContains(r, self.url("order"))
         self.assertContains(r, reverse("object_staff_upload", args=[self.obj.pk, self.w.pk, "order"]))
 
@@ -100,27 +102,31 @@ class StaffTemplateTests(TestCase):
         self.assertContains(r, "строительный объект ЖК Атлант, расположенный в городе Астана.")
         self.assertContains(r, "Равшанов Огабек Атабекович")
         self.assertContains(r, "Директор ______________ /Балтаев Н. Ш./")
-        self.assertContains(r, "Скачать JPEG")
+        # одна кнопка «Скачать», формат — в меню по нажатию
+        self.assertContains(r, "data-dlm-btn")
+        self.assertContains(r, "В каком формате скачать?")
+        self.assertContains(r, 'id="pbOrderJpg"')
+        self.assertNotContains(r, "Скачать JPEG")
+        self.assertNotContains(r, "Скачать PDF")
         self.assertContains(r, 'name="f_дата_приема"')
 
     def test_no_template_for_kind(self):
         r = self.client.get(self.url("med075"))
         self.assertContains(r, "шаблона пока нет")
 
-    def test_save_registers_and_puts_files_into_card(self):
+    def test_save_puts_blank_files_into_card_without_registration(self):
         r = self.client.get(self.url())
         number = r.context["number"]
         text = r.context["text"].replace("Каменщик", "Мастер участка")  # правка текста перед сохранением
-        r = self.client.post(self.url(), {"text": text, "number_preview": number, "doc_date": "2026-12-05",
+        r = self.client.post(self.url(), {"text": text, "doc_date": "2026-12-05",
                                           "author": self.director.pk, "stamp_form": "1", "use_sign": "1",
                                           "use_seal": "1"})
         edoc = EmployeeDocument.objects.get(employee=self.w, kind="order")
         self.assertRedirects(r, reverse("object_staff_doc", args=[self.obj.pk, self.w.pk, edoc.pk]),
                              fetch_redirect_response=False)
         doc = edoc.document
-        self.assertEqual(doc.number, number)
+        self.assertEqual((number, doc.number), ("", ""))  # бланк не регистрируется
         self.assertIn("Мастер участка", doc.summary)
-        self.assertIn(number, doc.summary)
         self.assertEqual(doc.kind, "order")
         self.assertTrue(doc.file.name.endswith(".pdf"))
         names = sorted(f.name.rsplit(".", 1)[-1] for f in doc.files.all())
@@ -128,17 +134,16 @@ class StaffTemplateTests(TestCase):
         self.assertIn("pdf", names)
         self.assertEqual([x["label"] for x in edoc.extra_files][-1], "JPEG")
         r = self.client.get(reverse("object_staff_card", args=[self.obj.pk, self.w.pk]))
-        self.assertContains(r, number)
+        self.assertContains(r, "Загрузить подписанный файл")
         self.assertContains(r, "JPEG")
 
-    def test_number_taken_meanwhile_is_replaced(self):
+    def test_blank_has_no_number_until_signed_file(self):
         r = self.client.get(self.url())
-        number = r.context["number"]
-        Journal.objects.get(kind="order").next_number()  # номер заняли, пока заполняли форму
-        self.client.post(self.url(), {"text": r.context["text"], "number_preview": number})
+        self.assertEqual(r.context["number"], "")
+        self.assertIn("№ " + st.BLANK, r.context["text"])  # номер в бланке пустой
+        self.client.post(self.url(), {"text": r.context["text"]})
         doc = EmployeeDocument.objects.get(employee=self.w, kind="order").document
-        self.assertNotEqual(doc.number, number)
-        self.assertIn(f"№ {doc.number}", doc.summary)
+        self.assertEqual(doc.number, "")
 
     def test_admin_edits_template_text(self):
         body = self.tpl.body.replace("ПРИКАЗЫВАЮ:", "ПРИКАЗЫВАЮ:\nПримечание: {{примечание}}")

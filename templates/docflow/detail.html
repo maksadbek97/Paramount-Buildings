@@ -7,7 +7,7 @@
   <div class="df-done-ic">{% icon 'check' 26 %}</div>
   <div class="df-done-t"><b>Письмо сформировано и зарегистрировано</b><span>№ {{ d.number }} от {{ d.reg_date|date:"d.m.Y" }} · запись добавлена в журнал исходящих</span></div>
   <div class="df-done-a">
-    <a class="btn btn-primary btn-sm" href="{{ d.file.url }}" download="Письмо {{ d.number }}.pdf">{% icon 'download' 16 %}Скачать PDF</a>
+    {% include "_dl_menu.html" with cls="btn btn-primary btn-sm" %}
     <a class="btn btn-ghost btn-sm" href="https://wa.me/?text={{ wa_text|urlencode }}" target="_blank" rel="noopener">{% icon 'chat' 16 %}WhatsApp</a>
     <a class="btn btn-ghost btn-sm" href="{{ d.file.url }}" data-print>{% icon 'print' 16 %}Печать</a>
     <a class="btn btn-ghost btn-sm" href="mailto:?subject={{ wa_text|urlencode }}">{% icon 'mail' 16 %}Email</a>
@@ -33,7 +33,7 @@
     <form method="post" action="{% url 'docflow_action' d.pk %}">{% csrf_token %}<input type="hidden" name="action" value="{{ code }}"><input type="hidden" name="reason" value="">
       <button class="btn btn-{{ style }} btn-sm"{% if need %} data-reason="{{ label }}"{% endif %}>{{ label }}</button></form>
     {% endif %}{% endfor %}
-    {% if d.file %}<a class="btn btn-ghost btn-sm" href="{{ d.file.url }}" download="{% firstof d.number d.uid %}.pdf">{% icon 'download' 16 %}Скачать</a>{% endif %}
+    {% include "_dl_menu.html" with cls="btn btn-ghost btn-sm" %}
     <details class="dd df-more-a"><summary>{% icon 'dots' 18 %}<span>Ещё</span></summary>
       <div class="dd-menu">
         {% if d.file %}<a href="{{ d.file.url }}" data-print>{% icon 'print' 18 %}Печать</a>
@@ -140,7 +140,7 @@
   <aside class="df-side">
     <section class="card df-filecard">
       {% if d.file %}<a class="df-thumb" href="{{ d.file.url }}" target="_blank" rel="noopener" title="Открыть PDF"><span class="df-paper"><i></i><i></i><i></i><i></i><i class="s"></i></span><b>{% firstof d.number d.uid %}.pdf</b><small>основной файл · открыть</small></a>
-      <a class="btn btn-primary btn-block" href="{{ d.file.url }}" download="{% firstof d.number d.uid %}.pdf">{% icon 'download' 18 %}Скачать PDF</a>
+      {% include "_dl_menu.html" with cls="btn btn-primary btn-block" %}
       {% else %}<div class="empty-s">Основной файл не загружен</div>{% endif %}
     </section>
     <section class="card">

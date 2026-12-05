@@ -946,3 +946,19 @@ tr[hidden] { display: none !important; }
 .picker .drop .pb-ss-imp:hover { background: var(--sky); }
 .pb-ss-panel .doclist li { align-items: flex-start; }
 .pb-ss-panel .st-doc-a { margin-top: 6px; }
+
+/* Одна кнопка «Скачать»: формат (PDF, Word, JPEG) спрашивается только по нажатию */
+.dlm { position: relative; display: inline-flex; }
+.dlm-pop { position: absolute; left: 0; top: calc(100% + 6px); z-index: 40; min-width: 220px; padding: 6px;
+  background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 32px rgba(11,31,77,.18); }
+.dlm-pop[hidden] { display: none; }
+.dlm-up .dlm-pop { top: auto; bottom: calc(100% + 6px); }
+.dlm-h { padding: 6px 10px 8px; font-size: 13px; color: var(--gray); }
+.dlm-pop a { display: flex; align-items: center; gap: 10px; padding: 10px; border-radius: 8px; color: var(--navy); font-weight: 600; }
+.dlm-pop a:hover, .dlm-pop a:focus { background: var(--sky); color: var(--accent-ink); outline: none; }
+.dlm-pop a[hidden] { display: none; }
+.dlm-pop a:not([href]) { opacity: .5; pointer-events: none; }
+.dlm-pop a small { margin-left: auto; color: var(--gray); font-weight: 400; }
+.btn-dl.dlm-btn { cursor: pointer; border: 0; background: none; font: inherit; }
+.df-filecard .dlm, .dlm.wide { display: flex; }
+.dlm .btn-block { width: 100%; }

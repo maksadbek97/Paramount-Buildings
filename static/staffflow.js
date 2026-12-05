@@ -1,16 +1,11 @@
-/* Жизненный цикл кадрового документа (заявление, приказ…): печать, подписанная копия, статусы, история.
-   На сервере всё делают формы и ссылки страницы (objects/staffflow.py); здесь — только печать с записью в историю.
-   На сайте по ссылке (демо) сервера нет: статус, история и загруженный скан хранятся в этом браузере
+/* Кадровый документ по шаблону (заявление, приказ…): бланк для сотрудника и загруженный подписанный файл.
+   Бланк не регистрируется. Регистрируется только загруженный подписанный файл: рег. номер и запись
+   в Едином журнале. На сервере всё делают формы страницы (objects/staffflow.py); здесь — печать.
+   На сайте по ссылке (демо) сервера нет: загруженный файл, номер и дата регистрации хранятся в этом браузере
    (localStorage + IndexedDB) и показываются в карточке документа, в карточке сотрудника и в Едином журнале. */
 (function () {
   'use strict';
-  var FLOW = 'pb:staffflow:v1', DOCS = 'pb:staffdocs:v1';
-  var LABEL = {created: 'Создан', awaiting: 'Ожидает подписи', signed: 'Подписан и загружен',
-               registered: 'Зарегистрирован', rejected: 'Отклонён'};
-  var TONE = {created: 'gray', awaiting: 'warn', signed: 'blue', registered: 'ok', rejected: 'bad'};
-  var KIND = {create: 'Создание', file: 'Файл', download: 'Скачивание', status: 'Смена статуса', register: 'Регистрация'};
-  var TRACK = {view: 'Открыл предпросмотр документа', pdf: 'Скачал PDF документа', print: 'Распечатал документ',
-               word: 'Скачал документ в Word', jpeg: 'Скачал документ картинкой JPEG'};
+  var FLOW = 'pb:staffflow:v2', DOCS = 'pb:staffdocs:v1';
   var EXT = ['pdf', 'jpg', 'jpeg', 'png'];
   function $(s, r) { return (r || document).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
@@ -22,18 +17,15 @@
   function day(ts) { return dt(ts).slice(0, 10); }
   function toast(text) { var m = $('main'); if (!m) return; var t = document.createElement('div'); t.className = 'toast'; t.textContent = text; m.prepend(t); setTimeout(function () { t.remove(); }, 6000); }
 
-  // на карточке документа режим указан в разметке; в карточку сотрудника и журнал файл подключается только в демо
   var root = $('#sfDoc'), demo = root ? root.hasAttribute('data-demo') : true;
 
-  /* ---------- Печать с записью в историю (сервер и демо) ---------- */
+  /* ---------- Печать бланка (сервер и демо) ---------- */
   document.addEventListener('click', function (e) {
     var a = e.target.closest('[data-sf-print]'); if (!a) return;
     e.preventDefault();
-    var log = a.getAttribute('data-sf-log');
-    if (log && window.fetch) fetch(log, {credentials: 'same-origin', redirect: 'manual'}).then(function () {}, function () {});
+    if (!a.href || /#$/.test(a.href)) return;
     var w = window.open(a.href, '_blank');
     if (w) w.addEventListener('load', function () { try { w.print(); } catch (x) { /* печать из окна PDF */ } });
-    if (log && !demo) setTimeout(function () { location.reload(); }, 1500);
   });
 
   if (!demo) return;
@@ -52,54 +44,51 @@
 
   function state(key) { return read(FLOW)[key] || null; }
   function save(key, st) { var all = read(FLOW); all[key] = st; write(FLOW, all); }
-  function event(st, kind, text, who, extra) {
-    st.history = st.history || [];
-    st.history.push(Object.assign({kind: kind, text: text, at: Date.now(), who: who || ''}, extra || {}));
+  // следующий номер по журналу: предварительный номер сервера + уже зарегистрированные в этом браузере
+  function nextNumber(base) {
+    var all = read(FLOW), n = Object.keys(all).filter(function (k) { return all[k] && all[k].number; }).length;
+    var m = /(\d+)(\D*)$/.exec(base || '');
+    if (!m) return base || ('ДЕМО-' + pad(n + 1));
+    return base.slice(0, m.index) + String(+m[1] + n).padStart(m[1].length, '0') + m[2];
   }
-  function setStatus(st, status, who, reason, note) {
-    if (st.status === status) return false;
-    event(st, 'status', note || 'Статус: «' + LABEL[status] + '»', who, {old: LABEL[st.status] || '', new: LABEL[status], reason: reason || ''});
-    st.status = status;
-    if (status === 'registered' && !st.regDate) { st.regDate = Date.now(); event(st, 'register', 'Зарегистрирован в Едином журнале, дата регистрации ' + day(st.regDate), who); }
-    return true;
+  function chip(el, registered) {
+    if (!el) return;
+    el.className = el.className.replace(/\bt-\w+/, '') + ' t-' + (registered ? 'ok' : 'gray');
+    el.textContent = registered ? 'Зарегистрирован' : 'Не зарегистрирован';
   }
-  function localRecs() {
-    var all = read(DOCS), out = [];
-    Object.keys(all).forEach(function (emp) { (all[emp] || []).forEach(function (r) { out.push(Object.assign({emp: emp}, r)); }); });
-    return out;
-  }
-  function chip(el, status) { if (!el || !LABEL[status]) return; el.className = el.className.replace(/\bt-\w+/, '') + ' t-' + TONE[status]; el.textContent = LABEL[status]; }
 
-  /* ---------- Демо: карточка сотрудника и Единый журнал — статусы из браузера ---------- */
-  $$('[data-sf-chip]').forEach(function (el) { var st = state(el.getAttribute('data-sf-chip')); if (st) chip(el, st.status); });
+  /* ---------- Демо: карточка сотрудника — номер загруженного файла ---------- */
+  $$('[data-sf-chip]').forEach(function (el) {
+    var key = el.getAttribute('data-sf-chip'), st = state(key); if (!st || !st.number) return;
+    chip(el, true);
+    var line = $('[data-sf-regline="' + key + '"]');
+    if (line) line.textContent = 'Рег. № ' + st.number + ' · подписанный файл загружен в этом браузере';
+  });
+
+  /* ---------- Демо: Единый журнал — подписанные файлы, зарегистрированные в этом браузере ---------- */
   var table = $('#ujTable');
   if (table) {
-    $$('tr[data-sf-row]', table).forEach(function (tr) {
-      var key = tr.getAttribute('data-sf-row'), st = state(key); if (!st) return;
-      tr.setAttribute('data-status', st.status);
-      if (st.regDate) $('[data-sf-regdate]', tr).textContent = day(st.regDate);
-      if (st.signed) $('[data-sf-signedcell]', tr).innerHTML = '<span class="btn-dl" title="Скан сохранён в этом браузере">✓ ' + esc(st.signed.name) + '</span><small class="block muted">' + esc(dt(st.signed.at)) + '</small>';
-    });
-    var body = $('tbody', table), empty = $('td[colspan]', body);
-    localRecs().forEach(function (r) {
-      var st = state('loc:' + r.id) || {status: 'created'};
+    var body = $('tbody', table), empty = $('td[colspan]', body), all = read(FLOW);
+    Object.keys(all).forEach(function (key) {
+      var st = all[key]; if (!st || !st.number || !st.info) return;
+      if ($('tr[data-sf-row="' + key + '"]', table)) return;
+      var r = st.info, link = r.link || '#';
       if (empty) { empty.parentNode.remove(); empty = null; }
       var tr = document.createElement('tr');
-      var ctx = r.ctx ? r.ctx.replace(/^#/, '&') : '', link = r.cardHref ? r.cardHref + 'doc/local/#id=' + r.id + ctx : '#';
       tr.setAttribute('data-kind', r.journal || 'internal'); tr.setAttribute('data-obj', r.objId || '');
-      tr.setAttribute('data-year', (r.date || '').slice(0, 4)); tr.setAttribute('data-status', st.status);
-      tr.setAttribute('data-q', ((r.number || '') + ' ' + (r.name || '') + ' ' + (r.empName || '')).toLowerCase());
-      tr.innerHTML = '<td data-label="Рег. номер" class="nowrap"><a class="df-num" href="' + esc(link) + '">' + esc(r.number || '—') + '</a><small class="block muted">в этом браузере</small></td>' +
-        '<td data-label="Дата создания" class="nowrap">' + esc(day(r.created || Date.now())) + '</td>' +
-        '<td data-label="Дата рег." class="nowrap">' + (st.regDate ? esc(day(st.regDate)) : '—') + '</td>' +
+      tr.setAttribute('data-year', String(new Date(st.regDate).getFullYear())); tr.setAttribute('data-status', 'registered');
+      tr.setAttribute('data-q', (st.number + ' ' + (r.name || '') + ' ' + (r.empName || '')).toLowerCase());
+      tr.innerHTML = '<td data-label="Рег. номер" class="nowrap"><a class="df-num" href="' + esc(link) + '">' + esc(st.number) + '</a><small class="block muted">в этом браузере</small></td>' +
+        '<td data-label="Дата создания" class="nowrap">' + esc(day(st.signed.at)) + '</td>' +
+        '<td data-label="Дата рег." class="nowrap">' + esc(day(st.regDate)) + '</td>' +
         '<td data-label="Тип">' + esc(r.kindLabel || '') + '</td>' +
         '<td data-label="Название"><a class="doclink" href="' + esc(link) + '">' + esc((r.name || '') + (r.empName ? ': ' + r.empName : '')) + '</a></td>' +
-        '<td data-label="ФИО сотрудника">' + (r.cardHref ? '<a href="' + esc(r.cardHref + (r.ctx || '')) + '">' + esc(r.empName || '') + '</a>' : esc(r.empName || '')) + '</td>' +
+        '<td data-label="ФИО сотрудника">' + (r.card ? '<a href="' + esc(r.card) + '">' + esc(r.empName || '') + '</a>' : esc(r.empName || '')) + '</td>' +
         '<td data-label="Объект">' + esc(r.objName || '') + '</td>' +
-        '<td data-label="Ответственный">' + esc(r.who || '—') + '</td>' +
-        '<td data-label="Статус"><span class="dst t-' + TONE[st.status] + '">' + LABEL[st.status] + '</span></td>' +
-        '<td data-label="Исходный документ" class="dl uj-file"><a class="btn-dl" href="' + esc(link) + '">Открыть</a></td>' +
-        '<td data-label="Подписанная копия" class="dl uj-file">' + (st.signed ? '<a class="btn-dl" href="' + esc(link) + '">✓ ' + esc(st.signed.name) + '</a>' : '<span class="muted">—</span>') + '</td>';
+        '<td data-label="Ответственный">' + esc(st.signed.by || '—') + '</td>' +
+        '<td data-label="Статус"><span class="dst t-ok">Зарегистрирован</span></td>' +
+        '<td data-label="Исходный документ" class="dl uj-file"><a class="btn-dl" href="' + esc(link) + '">✓ ' + esc(st.signed.name) + '</a></td>' +
+        '<td data-label="Подписанная копия" class="dl uj-file"><a class="btn-dl" href="' + esc(link) + '">Открыть</a></td>';
       body.insertBefore(tr, body.firstChild);
     });
   }
@@ -107,111 +96,87 @@
   if (!root) return;
 
   /* ---------- Демо: карточка документа ---------- */
-  var who = root.getAttribute('data-who') || '', key, rec = null;
+  var who = root.getAttribute('data-who') || '', key, rec = null, base = root.getAttribute('data-regnum') || '', info;
   if (root.hasAttribute('data-local')) {
     var id = (/id=([\w-]+)/.exec(location.hash) || [])[1];
     rec = ((read(DOCS)[(window.PBCtx && PBCtx.empKey) || root.getAttribute('data-emp')] || []).filter(function (r) { return r.id === id; }))[0] || null;
     if (!rec) { $('[data-sf-name]').textContent = 'Документ не найден в этом браузере'; return; }
-    key = 'loc:' + rec.id;
+    key = 'loc:' + rec.id; base = rec.regPreview || rec.number || '';
     $('[data-sf-name]').textContent = rec.name; $('[data-sf-crumb]').textContent = rec.name;
-    $('[data-sf-number]').textContent = rec.number || '—';
-    $('[data-sf-uid]').textContent = 'LOC-' + rec.id;
-    $('[data-sf-created]').textContent = dt(rec.created || Date.now());
     $('[data-sf-author]').textContent = rec.who || who || '—';
-    $('[data-sf-resp]').textContent = rec.who || who || '—';
+    $('[data-sf-created]').textContent = ' · ' + dt(rec.created || Date.now());
     var kindEl = $('[data-sf-kind]'); if (kindEl) kindEl.textContent = rec.kindLabel || '';
+    info = {name: rec.name, empName: rec.empName, objName: rec.objName, objId: rec.objId, kindLabel: rec.kindLabel,
+            journal: rec.journal, card: rec.cardHref ? rec.cardHref + (rec.ctx || '') : '',
+            link: rec.cardHref ? rec.cardHref + 'doc/local/#id=' + rec.id + (rec.ctx ? rec.ctx.replace(/^#/, '&') : '') : ''};
   } else {
     key = root.getAttribute('data-key');
+    info = {name: root.getAttribute('data-name'), empName: root.getAttribute('data-emp-name'), objName: root.getAttribute('data-obj-name'),
+            objId: root.getAttribute('data-obj-id'), kindLabel: root.getAttribute('data-kind-label'), card: root.getAttribute('data-card'),
+            link: location.pathname};
   }
-  var st = state(key);
-  if (!st) {
-    st = {status: root.getAttribute('data-status') || 'created', history: []};
-    if (rec) { event(st, 'create', 'Создан по шаблону «' + rec.name + '» в карточке сотрудника', rec.who || who); event(st, 'status', 'Статус: «Создан». Предварительная запись в Едином журнале, № ' + (rec.number || '—'), rec.who || who, {new: 'Создан'}); }
-    if (rec) save(key, st);
-  }
-  function persist() { save(key, st); render(); }
+  var st = state(key) || {};
   function render() {
-    chip($('[data-sf-status]'), st.status);
-    if (st.regDate) $('[data-sf-regdate]').textContent = day(st.regDate);
-    var sel = $('[data-sf-statusform] select'); if (sel && LABEL[st.status]) sel.value = st.status;
-    var ul = $('[data-sf-history]');
-    $$('[data-sf-local]', ul).forEach(function (x) { x.remove(); });
-    var none = $('[data-sf-empty]', ul); if (none && (st.history || []).length) none.remove();
-    (st.history || []).forEach(function (h) {
-      var li = document.createElement('li'); li.setAttribute('data-sf-local', '');
-      li.innerHTML = '<span class="dot ' + esc(h.kind) + '"></span><span><b>' + esc(KIND[h.kind] || h.kind) + '</b> — ' + esc(h.text) +
-        (h.old || h.new ? '<em class="df-chg">' + esc(h.old || '—') + ' → ' + esc(h.new || '—') + '</em>' : '') +
-        (h.reason ? '<em class="df-why">Причина: ' + esc(h.reason) + '</em>' : '') +
-        '<small>' + esc(dt(h.at)) + ' · ' + esc(h.who || '') + ' · в этом браузере</small></span>';
-      ul.appendChild(li);
+    if (!st.number) return;
+    chip($('[data-sf-status]'), true);
+    $('[data-sf-number]').textContent = st.number;
+    $('[data-sf-regdate]').textContent = day(st.regDate);
+    $('[data-sf-uploaded]').textContent = (st.signed.by || '—') + ' · ' + dt(st.signed.at);
+    var box = $('[data-sf-signed]');
+    box.innerHTML = '<div class="st-doc"><span class="st-thumb st-ext">' + esc(st.signed.ext.toUpperCase()) + '</span><div class="st-doc-b"><b>Подписанный документ</b> · рег. № ' + esc(st.number) +
+      '<small class="muted block">Загрузил ' + esc(st.signed.by || '—') + ' · ' + esc(dt(st.signed.at)) + ' · ' + esc(st.signed.name) + ' · в этом браузере</small>' +
+      '<div class="st-doc-a"><a class="btn-dl" href="#" data-sf-open>Открыть</a><a class="btn-dl" href="#" data-sf-dl>Скачать</a></div></div></div>';
+    getFile(key).then(function (blob) {
+      if (!blob) return;
+      var u = URL.createObjectURL(blob), o = $('[data-sf-open]', box), d = $('[data-sf-dl]', box);
+      o.href = u; o.target = '_blank'; d.href = u; d.setAttribute('download', st.signed.name);
+      if (/^image\//.test(blob.type)) { var th = $('.st-thumb', box); th.outerHTML = '<a class="st-thumb" href="' + u + '" target="_blank"><img src="' + u + '" alt="Подписанный документ"></a>'; }
     });
-    if (st.signed) {
-      var box = $('[data-sf-signed]');
-      box.innerHTML = '<div class="st-doc"><span class="st-thumb st-ext">' + esc(st.signed.ext.toUpperCase()) + '</span><div class="st-doc-b"><b>Подписанная копия</b>' +
-        '<small class="muted block">Загружена ' + esc(dt(st.signed.at)) + ' · ' + esc(st.signed.by || '') + ' · ' + esc(st.signed.name) + '</small>' +
-        '<div class="st-doc-a"><a class="btn-dl" href="#" data-sf-open>Открыть</a><a class="btn-dl" href="#" data-sf-dl>Скачать</a></div></div></div>';
-      getFile(key).then(function (blob) {
-        if (!blob) return;
-        var u = URL.createObjectURL(blob), o = $('[data-sf-open]', box), d = $('[data-sf-dl]', box);
-        o.href = u; o.target = '_blank'; d.href = u; d.setAttribute('download', st.signed.name);
-        if (/^image\//.test(blob.type)) { var th = $('.st-thumb', box); th.outerHTML = '<a class="st-thumb" href="' + u + '" target="_blank"><img src="' + u + '" alt="Подписанная копия"></a>'; }
-      });
-    }
   }
-  function track(action) {
-    event(st, 'download', TRACK[action] || action, who);
-    if (action !== 'view' && st.status === 'created') setStatus(st, 'awaiting', who, '', 'Документ передан на подпись сотруднику — «Ожидает подписи»');
-    persist();
-  }
-  root.addEventListener('click', function (e) {
-    var a = e.target.closest('[data-sf-track]'); if (a) track(a.getAttribute('data-sf-track'));
-  });
   var up = $('[data-sf-upload]');
   if (up) up.addEventListener('submit', function (e) {
     e.preventDefault();
     var f = up.elements.signed.files[0]; if (!f) return;
     var ext = (f.name.split('.').pop() || '').toLowerCase();
-    if (EXT.indexOf(ext) < 0) { toast('Загрузите скан в формате PDF, JPG, JPEG или PNG.'); return; }
-    if (st.status === 'rejected') { toast('Документ отклонён — сначала верните ему статус.'); return; }
+    if (EXT.indexOf(ext) < 0) { toast('Загрузите файл в формате PDF, JPG, JPEG или PNG.'); return; }
     putFile(key, f).then(function () {
-      var replaced = !!st.signed;
       st.signed = {name: f.name, ext: ext, at: Date.now(), by: who, size: f.size};
-      event(st, 'file', (replaced ? 'Заменил' : 'Загрузил') + ' подписанную копию (' + ext.toUpperCase() + ', ' + Math.max(1, Math.round(f.size / 1024)) + ' КБ); исходный документ не изменён', who);
-      if (st.status !== 'registered') setStatus(st, 'signed', who);
-      persist(); up.reset();
-      toast('Подписанная копия загружена, статус — «Подписан и загружен». Исходный документ сохранён без изменений.');
+      if (!st.number) { st.number = nextNumber(base); st.regDate = Date.now(); }
+      st.info = info;
+      save(key, st); render(); up.reset();
+      toast('Подписанный файл загружен и зарегистрирован в Едином журнале: № ' + st.number + '.');
     }, function () { toast('Не удалось сохранить файл в этом браузере.'); });
   });
-  var sf = $('[data-sf-statusform]');
-  if (sf) sf.addEventListener('submit', function (e) {
-    e.preventDefault();
-    var v = sf.elements.status.value, reason = sf.elements.reason.value.trim();
-    if (v === 'signed' && !st.signed) { toast('Сначала загрузите подписанную копию — статус поменяется сам.'); return; }
-    if (v === 'rejected' && !reason) { toast('Укажите причину отклонения.'); return; }
-    if (setStatus(st, v, who, reason)) { persist(); toast('Статус: «' + LABEL[v] + '»'); }
-    sf.elements.reason.value = '';
-  });
 
-  /* ---------- Демо: документ из браузера — листы, PDF и печать собираются здесь же ---------- */
-  if (rec && rec.d && window.PBBlank) build(); else if (rec) window.addEventListener('load', function () { if (window.PBBlank && rec.d) build(); });
+  /* ---------- Демо: бланк из браузера — листы, PDF / Word / JPEG и печать собираются здесь же ---------- */
   var built = false;
+  if (rec && rec.d && window.PBBlank) build(); else if (rec) window.addEventListener('load', function () { if (window.PBBlank && rec.d) build(); });
   function build() {
     if (built) return; built = true;
     var B = window.PBBlank, d = Object.assign({}, rec.d), pages = $('#sfPages'), acts = $('[data-sf-original]');
-    var info = B.templateInfo(d);
-    for (var i = 0; i < info.pages; i++) {
+    var n = B.templateInfo(d).pages;
+    for (var i = 0; i < n; i++) {
       var w = document.createElement('div'); w.className = 'df-paperwrap df-blankpv st-page';
       var p = document.createElement('div'); p.className = 'df-a4 df-a4c'; var c = document.createElement('canvas'); c.width = 1240; c.height = 1754;
       p.appendChild(c); w.appendChild(p); pages.appendChild(w);
-      var di = Object.assign({}, d, {page: i}); B.draw(c, di, 1);
+      B.draw(c, Object.assign({}, d, {page: i}), 1);
     }
     var name = (rec.name + ' — ' + (rec.empName || '')).replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 90);
-    B.pdfBlob(Object.assign({}, d)).then(function (blob) {
-      var u = URL.createObjectURL(blob);
-      acts.innerHTML = '<a class="btn btn-ghost" href="#sfPages" data-sf-track="view">Предварительный просмотр</a>' +
-        '<a class="btn btn-primary" href="' + u + '" download="' + esc(name) + '.pdf" data-sf-track="pdf">Скачать PDF</a>' +
-        '<a class="btn btn-ghost" href="' + u + '" data-sf-print data-sf-track="print">Печать</a>';
-    });
+    acts.innerHTML = '<a class="btn btn-ghost" href="#sfPages">Просмотр</a>' +
+      '<div class="dlm" data-dlm><button type="button" class="btn btn-primary" data-dlm-btn aria-haspopup="true" aria-expanded="false">Скачать</button>' +
+      '<div class="dlm-pop" data-dlm-pop role="menu" hidden><div class="dlm-h">В каком формате скачать?</div>' +
+      '<a role="menuitem" data-f="pdf">PDF</a><a role="menuitem" data-f="docx">Word</a><a role="menuitem" data-f="jpg">JPEG</a></div></div>' +
+      '<a class="btn btn-ghost" data-sf-print>Печать</a>';
+    function set(f, blob) {
+      var u = URL.createObjectURL(blob), a = $('[data-f="' + f + '"]', acts);
+      a.href = u; a.setAttribute('download', name + '.' + f);
+      if (f === 'pdf') $('[data-sf-print]', acts).href = u;
+    }
+    function hide(f) { var a = $('[data-f="' + f + '"]', acts); if (a) a.hidden = true; }
+    B.pdfBlob(Object.assign({}, d)).then(function (b) { set('pdf', b); });
+    B.jpegBlob(Object.assign({}, d)).then(function (b) { if (b) set('jpg', b); else hide('jpg'); }, function () { hide('jpg'); });
+    var assets = document.getElementById('pbAssets'), url = assets ? assets.getAttribute('data-docx-src') : '';
+    B.docxBlob(Object.assign({}, d), url).then(function (b) { set('docx', b); }, function () { hide('docx'); });
   }
   render();
 })();

@@ -668,6 +668,7 @@
             signerId: field('signer') || d.director_id || ''};
   }
   function formDoc() { var doc = universal ? universalDoc() : orderDoc(); doc.title = doc.title || doc.subject; return doc; }
+  function hide(id) { var a = document.getElementById(id); if (a) a.hidden = true; }
   function link(id, blob, name) {
     var a = document.getElementById(id); if (!a) return;
     var u = URL.createObjectURL(blob); urls.push(u);
@@ -679,10 +680,12 @@
   function build() {
     var doc = formDoc(); doc.marks = ed.marks();
     if (!doc.title) return;
-    ['pbOrderPdf', 'pbOrderDocx', 'pbOrderPrint'].forEach(function (id) { var a = document.getElementById(id); a.removeAttribute('href'); a.hidden = false; });
+    ['pbOrderPdf', 'pbOrderDocx', 'pbOrderJpg', 'pbOrderPrint'].forEach(function (id) { var a = document.getElementById(id); if (a) { a.removeAttribute('href'); a.hidden = false; } });
     urls.forEach(function (u) { URL.revokeObjectURL(u); }); urls = [];
     var name = ((universal ? '' : 'Приказ — ') + doc.title.slice(0, 60)).replace(/[\\/:*?"<>|]+/g, ' ');
     pdfBlob(doc).then(function (b) { link('pbOrderPdf', b, name + '.pdf'); link('pbOrderPrint', b); });
+    jpegBlob(Object.assign({}, doc)).then(function (b) { if (b) link('pbOrderJpg', b, name + '.jpg'); else hide('pbOrderJpg'); },
+      function () { hide('pbOrderJpg'); });
     docxBlob(doc, (document.getElementById('pbAssets') || {getAttribute: function () { return ''; }}).getAttribute('data-docx-src')).then(function (b) { link('pbOrderDocx', b, name + '.docx'); })
       .catch(function (e) { var a = document.getElementById('pbOrderDocx'); if (a) a.hidden = true; });
   }

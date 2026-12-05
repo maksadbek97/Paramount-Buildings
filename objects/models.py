@@ -421,11 +421,10 @@ class EmployeeDocument(FileDocMixin, models.Model):
     GENERATED = ("order", "contract")  # можно создать прямо в карточке сотрудника на фирменном бланке
 
     class Status(models.TextChoices):
-        CREATED = "created", "Создан"
-        AWAITING = "awaiting", "Ожидает подписи"
-        SIGNED = "signed", "Подписан и загружен"
+        # Документ по шаблону — только бланк, по которому сотрудник пишет и подписывает документ: в журнал он
+        # не попадает. Регистрируется загруженный подписанный файл — он и есть основной документ.
+        CREATED = "created", "Не зарегистрирован"
         REGISTERED = "registered", "Зарегистрирован"
-        REJECTED = "rejected", "Отклонён"
 
     SIGNED_EXT = ("pdf", "jpg", "jpeg", "png")  # форматы подписанной сканированной копии
 
@@ -441,8 +440,8 @@ class EmployeeDocument(FileDocMixin, models.Model):
     document = models.ForeignKey("docflow.Document", verbose_name="Документ в журнале", null=True, blank=True,
                                  on_delete=models.SET_NULL, related_name="staff_docs")
     uploaded_at = models.DateTimeField("Загружен", auto_now_add=True)
-    # Жизненный цикл документа, созданного по шаблону: создан → распечатан (ожидает подписи) → подписанный скан
-    # загружен → зарегистрирован (или отклонён). У загруженных сканов статуса нет (пусто).
+    # Документ, сформированный по шаблону: «created» — есть только бланк для заполнения (не зарегистрирован),
+    # «registered» — загружен подписанный файл, он получил рег. номер в Едином журнале. У сканов — пусто.
     status = models.CharField("Статус", max_length=10, choices=Status.choices, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Создал", null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="+")
@@ -461,13 +460,35 @@ class EmployeeDocument(FileDocMixin, models.Model):
 
     @property
     def tone(self):
-        return {"created": "gray", "awaiting": "warn", "signed": "blue", "registered": "ok",
-                "rejected": "bad"}.get(self.status, "gray")
+        return {"created": "gray", "registered": "ok"}.get(self.status, "gray")
+
+    @property
+    def from_template(self):
+        """Сформирован по шаблону в карточке сотрудника: бланк для заполнения + загруженный подписанный файл."""
+        return bool(self.status)
+
+    @property
+    def template_files(self):
+        """Бланк, сформированный по шаблону, в трёх форматах: [{file, name, label, ext}] — PDF, Word, JPEG.
+        Загруженный подписанный файл сюда не входит."""
+        if not self.document_id or self.file:
+            return []
+        files = [f for f in self.document.files.order_by("-version", "-id") if f.file and f.role != "signed"]
+        out = []
+        for ext, label in (("pdf", "PDF"), ("docx", "Word"), ("jpg", "JPEG")):
+            f = next((x for x in files if x.name.lower().endswith("." + ext) and
+                      (ext != "pdf" or x.role == "original")), None)
+            if f:
+                out.append({"file": f.file, "url": f.file.url, "name": f.name, "label": label, "ext": ext})
+            elif ext == "pdf" and self.document.file and not self.signed_file:
+                out.append({"file": self.document.file, "url": self.document.file.url, "name": f"{self}.pdf",
+                            "label": label, "ext": ext})
+        return out
 
     @property
     def original_file(self):
-        """Исходный электронный документ (PDF), сформированный системой. Не меняется после загрузки скана."""
-        return self.document.file if self.document_id and self.document.file else None
+        """Бланк (PDF), сформированный системой по шаблону. Не меняется после загрузки подписанного файла."""
+        return next((x["file"] for x in self.template_files if x["ext"] == "pdf"), None)
 
     @property
     def signed_ext(self):
@@ -476,15 +497,8 @@ class EmployeeDocument(FileDocMixin, models.Model):
 
     @property
     def extra_files(self):
-        """Word и JPEG того же документа (созданного по шаблону): [{file, name, label}]."""
-        if not self.document_id or self.file:
-            return []
-        out = []
-        for ext, label in (("docx", "Word"), ("jpg", "JPEG")):
-            f = self.document.files.filter(name__endswith="." + ext).order_by("-version", "-id").first()
-            if f and f.file:
-                out.append({"file": f.file, "name": f.name, "label": label})
-        return out
+        """Word и JPEG того же бланка (созданного по шаблону): [{file, name, label, ext}]."""
+        return [x for x in self.template_files if x["ext"] != "pdf"]
 
 
 class ObjectSafetyDoc(FileDocMixin, models.Model):
