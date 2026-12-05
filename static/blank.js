@@ -85,6 +85,9 @@
   }
   // Центр и наибольший размер образцов на листе — как SEAL_BOX / SIGN_BOX в pdf.py
   var PLACES = {seal: [M + 330, 10, 250, 250], sign: [W - M - 445, -10, 300, 200]};
+  // Документ по шаблону: подпись и печать у строки с ____ (как TPL_PLACES в pdf.py)
+  var TPL_PLACES = {sign: [M + 215, 2, 260, 160], seal: [M + 560, 8, 240, 240]};
+  var TPL_TOP = 440, TPL_NEXT_TOP = 130, TPL_BOTTOM = H - 200;
   // Место, куда образец перетащили в предпросмотре: [x, y, ширина, высота] в точках листа (как mark_box в pdf.py)
   function markBox(doc, key) {
     var b = doc.marks && doc.marks[key];
@@ -93,7 +96,8 @@
   }
   // Где стоит образец: {x, dy, w, h, page}; page — dy отсчитан от верха листа, иначе от строки подписи
   function fit(el, key, doc) {
-    var m = doc && markBox(doc, key), b = m ? [m[0] + m[2] / 2, m[1] + m[3] / 2, m[2], m[3]] : PLACES[key];
+    var places = doc && doc.kind === 'template' ? TPL_PLACES : PLACES;
+    var m = doc && markBox(doc, key), b = m ? [m[0] + m[2] / 2, m[1] + m[3] / 2, m[2], m[3]] : places[key];
     var k = Math.min(b[2] / el.naturalWidth, b[3] / el.naturalHeight);
     var w = el.naturalWidth * k, h = el.naturalHeight * k;
     return {x: b[0] - w / 2, dy: b[1] - h / 2, w: w, h: h, page: !!m};
@@ -216,6 +220,91 @@
     blankNo(ctx, doc);
   }
 
+  /* ---------- Документ по шаблону (кадровые документы): строки как в шаблоне, несколько страниц ---------- */
+  // Разметка — как parse() в objects/stafftemplates.py
+  var LETTER_RE = /[A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі]/;
+  function parseTemplate(t) {
+    var out = [], align = null, signed = false;
+    String(t || '').replace(/\r/g, '').split('\n').forEach(function (raw) {
+      var line = raw.trim(), m = /^<div\s+align\s*=\s*["']?(center|right|left)["']?\s*>/i.exec(line);
+      if (m) { align = m[1].toLowerCase(); line = line.slice(m[0].length).trim(); }
+      var close = /<\/div>\s*$/i.test(line);
+      line = line.replace(/<\/div>\s*$/i, '').replace(/<\/?(?:div|p|b|strong|center|br)\b[^>]*>/gi, '').trim();
+      if (!line) { if (!m && !close) out.push({gap: true}); if (close) align = null; return; }
+      var bare = line.replace(/\*\*/g, ''), upper = LETTER_RE.test(bare) && bare === bare.toUpperCase() && !/^[№\d«"]/.test(bare);
+      var it = {text: line, align: 'left', bold: false, indent: false, sign: false};
+      if (align) { it.align = align; it.bold = align === 'center'; }
+      else if (upper) { it.bold = true; it.align = /:$/.test(bare) ? 'left' : 'center'; }
+      else if (/^\d+[.)]\s/.test(bare) || bare.length > 70) { it.align = 'both'; it.indent = true; }
+      if (!signed && /_{10,}/.test(bare)) it.sign = signed = true;
+      out.push(it);
+      if (close) align = null;
+    });
+    return out;
+  }
+  function layoutWords(words, measure, space, width, first) { // как layout() в pdf.py
+    var lines = [], cur = [], curW = 0;
+    words.forEach(function (x) {
+      var w = measure(x[0], x[1]), avail = width - (lines.length ? 0 : first);
+      if (cur.length && curW + space + w > avail) { lines.push([lines.length ? 0 : first, cur, true]); cur = []; curW = 0; }
+      cur.push([x[0], x[1], w]); curW += (cur.length > 1 ? space : 0) + w;
+    });
+    if (cur.length) lines.push([lines.length ? 0 : first, cur, false]);
+    return lines;
+  }
+  function layoutTemplate(ctx, doc) { // как template_layout() в pdf.py
+    ctx.font = font(PT); var space = ctx.measureText(' ').width, lh = Math.floor(PT * 1.5);
+    function measure(w, b) { ctx.font = font(PT, b); return ctx.measureText(w).width; }
+    var pages = [], cur = [], y = doc.blank === false ? PLAIN_TOP : TPL_TOP, signAt = null;
+    parseTemplate(doc.text).forEach(function (it) {
+      if (it.gap) { y += Math.floor(lh / 2) + 8; return; }
+      var words = boldWords(it.text);
+      if (it.bold) words = words.map(function (x) { return [x[0], true]; });
+      layoutWords(words, measure, space, W - 2 * M, it.indent ? 40 : 0).forEach(function (l, i) {
+        if (y + lh > TPL_BOTTOM && cur.length) { pages.push(cur); cur = []; y = TPL_NEXT_TOP; }
+        if (it.sign && i === 0 && !signAt) signAt = [pages.length, y];
+        cur.push({y: y, x0: l[0], row: l[1], justify: l[2] && it.align === 'both', align: it.align});
+        y += lh;
+      });
+      y += 8;
+    });
+    pages.push(cur);
+    return {pages: pages, signAt: signAt, space: space};
+  }
+  function drawTemplate(ctx, d, doc) {
+    var L = layoutTemplate(ctx, doc), page = Math.min(doc.page || 0, L.pages.length - 1), plainSheet = doc.blank === false;
+    doc._pages = L.pages.length; doc._signPage = L.signAt ? L.signAt[0] : -1; doc._boxes = {};
+    if (page === 0 && !plainSheet) letterhead(ctx, d, doc._logo, doc._mark);
+    L.pages[page].forEach(function (r) {
+      var gaps = r.row.length - 1, total = L.space * gaps;
+      r.row.forEach(function (x) { total += x[2]; });
+      var extra = r.justify && gaps ? (W - 2 * M - r.x0 - total) / gaps : 0;
+      var x = r.align === 'center' ? (W - total) / 2 : r.align === 'right' ? W - M - total : M + r.x0;
+      r.row.forEach(function (w) { text(ctx, w[0], x, r.y, PT, w[1]); x += w[2] + L.space + extra; });
+    });
+    if (L.signAt && L.signAt[0] === page) {
+      var y = L.signAt[1];
+      [['seal', doc._sealImg], ['sign', doc._signImg]].forEach(function (m) {
+        var key = m[0], el = m[1];
+        if (!doc[key]) return;
+        if (!el) { var c = TPL_PLACES[key]; if (key === 'seal') seal(ctx, c[0], y + c[1], d); else signature(ctx, c[0] - 115, y + c[1] + 6); return; }
+        var f = fit(el, key, doc), top = f.page ? f.dy : y + f.dy;
+        doc._boxes[key] = {x: f.x, y: top, w: f.w, h: f.h, src: el.src};
+        if (!doc.liveMarks) ctx.drawImage(el, f.x, top, f.w, f.h);
+      });
+    }
+    if (page === L.pages.length - 1) {
+      if (doc.executor) text(ctx, 'Исп: ' + doc.executor, M, H - 150, EXEC_PT, false, 'left', INK, true);
+      if (doc.executorPhone) text(ctx, 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, ''), M, H - 112, EXEC_PT, false, 'left', INK, true);
+    }
+    if (page === 0 && !plainSheet) blankNo(ctx, doc);
+  }
+  // Сколько страниц и где подпись — без рисования
+  function templateInfo(doc) {
+    var ctx = document.createElement('canvas').getContext('2d'), L = layoutTemplate(ctx, doc);
+    return {pages: L.pages.length, signPage: L.signAt ? L.signAt[0] : 0};
+  }
+
   function draw(canvas, doc, scale) {
     var d = data();
     scale = scale || 1;
@@ -225,36 +314,59 @@
       ctx.setTransform(scale, 0, 0, scale, 0, 0);
       ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.textBaseline = 'top';
       doc._logo = r[0]; doc._mark = r[1]; doc._signImg = r[3]; doc._sealImg = r[4];
-      (doc.kind === 'order' ? drawOrder : drawLetter)(ctx, d, doc);
+      ({order: drawOrder, template: drawTemplate}[doc.kind] || drawLetter)(ctx, d, doc);
       return canvas;
     });
   }
 
-  /* ---------- PDF: страница A4 с картинкой листа ---------- */
+  /* ---------- PDF: страницы A4 с картинкой листа ---------- */
+  function pageCanvases(doc, scale) { // все страницы документа (у документа по шаблону их может быть несколько)
+    var first = document.createElement('canvas');
+    return draw(first, Object.assign(doc, {page: 0}), scale).then(function () {
+      var n = doc.kind === 'template' ? doc._pages || 1 : 1, chain = Promise.resolve([first]);
+      for (var i = 1; i < n; i++) (function (i) {
+        chain = chain.then(function (list) {
+          var c = document.createElement('canvas');
+          return draw(c, Object.assign({}, doc, {page: i}), scale).then(function () { list.push(c); return list; });
+        });
+      })(i);
+      return chain;
+    });
+  }
   function pdfBlob(doc) {
-    return draw(document.createElement('canvas'), doc, 2).then(function (c) {
-      var bin = atob(c.toDataURL('image/jpeg', 0.9).split(',')[1]), jpg = new Uint8Array(bin.length);
-      for (var i = 0; i < bin.length; i++) jpg[i] = bin.charCodeAt(i);
+    return pageCanvases(doc, 2).then(function (cs) {
       var enc = function (s) { var u = new Uint8Array(s.length); for (var i = 0; i < s.length; i++) u[i] = s.charCodeAt(i) & 255; return u; };
-      var stream = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
-      var objs = [
-        '<< /Type /Catalog /Pages 2 0 R >>',
-        '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-        '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 5 0 R >> >> /Contents 4 0 R >>',
-        '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream',
-        null
-      ];
+      var n = cs.length, objs = ['<< /Type /Catalog /Pages 2 0 R >>',
+        '<< /Type /Pages /Kids [' + cs.map(function (c, i) { return (3 + i * 3) + ' 0 R'; }).join(' ') + '] /Count ' + n + ' >>'];
+      cs.forEach(function (c, i) {
+        var bin = atob(c.toDataURL('image/jpeg', 0.9).split(',')[1]), jpg = new Uint8Array(bin.length);
+        for (var k = 0; k < bin.length; k++) jpg[k] = bin.charCodeAt(k);
+        var o = 3 + i * 3, stream = 'q 595.28 0 0 841.89 0 0 cm /Im0 Do Q';
+        objs.push('<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Resources << /XObject << /Im0 ' + (o + 2) + ' 0 R >> >> /Contents ' + (o + 1) + ' 0 R >>');
+        objs.push('<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream');
+        objs.push({jpg: jpg, w: c.width, h: c.height});
+      });
       var parts = [enc('%PDF-1.4\n%\xe2\xe3\xcf\xd3\n')], offs = [], pos = parts[0].length;
       objs.forEach(function (o, k) {
         offs.push(pos);
-        var chunk = o === null
-          ? [enc('5 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + c.width + ' /Height ' + c.height + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jpg.length + ' >>\nstream\n'), jpg, enc('\nendstream\nendobj\n')]
+        var chunk = typeof o !== 'string'
+          ? [enc((k + 1) + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + o.w + ' /Height ' + o.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + o.jpg.length + ' >>\nstream\n'), o.jpg, enc('\nendstream\nendobj\n')]
           : [enc((k + 1) + ' 0 obj\n' + o + '\nendobj\n')];
         chunk.forEach(function (p) { parts.push(p); pos += p.length; });
       });
-      var xref = 'xref\n0 6\n0000000000 65535 f \n' + offs.map(function (o) { return ('000000000' + o).slice(-10) + ' 00000 n \n'; }).join('');
-      parts.push(enc(xref + 'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + pos + '\n%%EOF\n'));
+      var size = objs.length + 1;
+      var xref = 'xref\n0 ' + size + '\n0000000000 65535 f \n' + offs.map(function (o) { return ('000000000' + o).slice(-10) + ' 00000 n \n'; }).join('');
+      parts.push(enc(xref + 'trailer\n<< /Size ' + size + ' /Root 1 0 R >>\nstartxref\n' + pos + '\n%%EOF\n'));
       return new Blob(parts, {type: 'application/pdf'});
+    });
+  }
+  // Картинка JPEG: страницы одна под другой (как template_jpeg в pdf.py)
+  function jpegBlob(doc) {
+    return pageCanvases(doc, 1).then(function (cs) {
+      var out = document.createElement('canvas'); out.width = W; out.height = H * cs.length;
+      var ctx = out.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, out.width, out.height);
+      cs.forEach(function (c, i) { ctx.drawImage(c, 0, H * i, W, H); });
+      return new Promise(function (ok) { out.toBlob(function (b) { ok(b); }, 'image/jpeg', 0.9); });
     });
   }
 
@@ -349,6 +461,25 @@
     out.push(blankNoPara(doc.blankNumber));
     return out.join('');
   }
+  function templateBody(paras, doc, marks) { // как template_docx() в blank_docx.py
+    var plainSheet = doc.blank === false, items = parseTemplate(doc.text), out = [], first = true;
+    // надписи бланка письма («Исп.», номер бланка) оставляем; у бланка приказа там образец подписи — не берём
+    var anchored = plainSheet || !doc.keepAnchored ? [] : paras.filter(function (x) { return /<w:drawing|<w:pict|<mc:AlternateContent/.test(x); });
+    var keep = anchored.map(function (x) { return executorBox(x, doc.executor, (doc.executorPhone || '').replace(/[\s-]/g, ''), doc.blankNumber); });
+    items.forEach(function (it) {
+      if (it.gap) { out.push(p()); return; }
+      var par = p(it.text, {bold: it.bold, jc: {center: 'center', right: 'right', both: 'both'}[it.align], first: it.indent ? 709 : 0, after: 60});
+      if (it.sign) par = withMarks(par, marks);
+      out.push(par);
+      if (first) { out = out.concat(keep); first = false; }
+    });
+    if (!items.some(function (it) { return it.sign; }) && marks) out.push(withMarks(p(), marks));
+    if (!plainSheet && doc.blankNumber && !anchored.some(function (x) { return />\s*\d{4,}\s*</.test(x); })) out.push(blankNoPara(doc.blankNumber));
+    if (!anchored.length && (doc.executor || doc.executorPhone)) {
+      out.push(p(), p([doc.executor ? 'Исп: ' + doc.executor : '', doc.executorPhone ? 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, '') : ''].filter(Boolean), {italic: true, size: 22}));
+    }
+    return out.join('');
+  }
   // Линия под реквизитами в шапке бланка — ровно по полям текста (как header_line() в blank_docx.py)
   function headerLine(h, sect) {
     var g = function (re, def) { var m = sect.match(re); return m ? +m[1] : def; };
@@ -392,7 +523,7 @@
         var paras = topParagraphs(xml.slice(b0, sect));
         var tail = xml.slice(sect);
         if (doc.blank === false) tail = tail.replace(/<w:(?:header|footer)Reference\b[^>]*\/>/g, ''); // чистый лист: без шапки бланка
-        xml = xml.slice(0, b0) + (doc.kind === 'order' ? orderBody : letterBody)(paras, doc, marks) + tail;
+        xml = xml.slice(0, b0) + ({order: orderBody, template: templateBody}[doc.kind] || letterBody)(paras, doc, marks) + tail;
         zip.file('word/document.xml', xml); zip.file('word/_rels/document.xml.rels', rels); zip.file('[Content_Types].xml', types);
         var sectPr = xml.slice(xml.lastIndexOf('<w:sectPr'));
         return Promise.all(Object.keys(zip.files).filter(function (n) { return /^word\/header\d+\.xml$/.test(n); }).map(function (n) {
@@ -483,8 +614,9 @@
     };
   }
 
-  window.PBBlank = {draw: draw, editor: editor, pdfBlob: pdfBlob, docxBlob: docxBlob, data: data, shortName: shortName,
-                    orderText: orderText, dateWords: dateWords};
+  window.PBBlank = {draw: draw, editor: editor, pdfBlob: pdfBlob, docxBlob: docxBlob, jpegBlob: jpegBlob, data: data,
+                    shortName: shortName, orderText: orderText, dateWords: dateWords, parseTemplate: parseTemplate,
+                    templateInfo: templateInfo};
 
   /* ---------- Новый приказ и универсальный документ: предпросмотр и скачивание того, что заполнено в форме ---------- */
   var form = document.querySelector('form[data-blank="order"], form[data-blank="universal"]');

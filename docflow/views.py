@@ -15,7 +15,7 @@ from django.views.decorators.http import require_POST
 
 from company.models import Company, Department
 from core.views import form_page
-from objects.models import ConstructionObject
+from objects.models import ConstructionObject, StaffTemplate
 from staff.models import Employee
 
 from . import blank_docx, forms, nomenclature, pdf, services
@@ -308,6 +308,7 @@ def templates(request):
     ts = list(Template.objects.select_related("author").annotate(n=Count("documents")))
     return _page(request, "templates", "docflow/templates.html", {
         "letterheads": [t for t in ts if t.is_letterhead], "others": [t for t in ts if not t.is_letterhead],
+        "staff_templates": StaffTemplate.objects.all(),
         "company": Company.get()})
 
 
@@ -561,6 +562,21 @@ journal_form = _simple(forms.JournalForm, Journal, "Новый журнал ре
                        "docflow_journals", "Зарегистрированные записи нельзя удалить; исправления — с причиной.")
 template_form = _simple(forms.TemplateForm, Template, "Новый шаблон", "Шаблон", "docflow_templates",
                         "Загрузите бланк DOCX или PDF и укажите, где подпись и печать.")
+_staff_template_view = _simple(
+    forms.StaffTemplateForm, StaffTemplate, "Новый шаблон кадрового документа", "Шаблон кадрового документа",
+    "docflow_templates", "Текст с полями {{так}}: в карточке сотрудника заполняют только поля, текст собирается сам. "
+    "Изменения сразу действуют для всех новых документов; уже созданные документы не меняются.")
+
+
+@login_required
+def staff_template_form(request, pk=None):
+    """Шаблон кадрового документа правит только администратор (или тот, кому дано право)."""
+    if not (request.user.is_superuser or request.user.has_perm("objects.change_stafftemplate")):
+        messages.error(request, "Изменять шаблоны кадровых документов может только администратор.")
+        return redirect("docflow_templates")
+    return _staff_template_view(request, pk=pk)
+
+
 seal_form = _simple(forms.SealForm, Seal, "Новый образец подписи или печати", "Образец подписи или печати",
                     "docflow_seals", "Загрузите PNG с прозрачным фоном — система сама поставит его на фирменный "
                     "бланк. Каждое использование фиксируется в журнале печатей.")
@@ -827,6 +843,64 @@ def build_universal(doc, request):
         "без подписи и печати"
     services.log(doc, "create", f"Оформлен {'на фирменном бланке № ' + doc.blank_number if use_blank else 'без бланка'}"
                  f", {what}; исполнитель: {executor or '—'}", user)
+
+
+def build_template_files(doc, request, blank="order"):
+    """Кадровый документ по шаблону (из карточки сотрудника): текст — doc.summary, строки как в шаблоне.
+    PDF (основной файл), Word и JPEG — на фирменном бланке приказа / письма или на чистом листе;
+    подпись и печать — если выбраны и у пользователя есть право (как у универсального документа)."""
+    user, company = request.user, Company.get()
+    stamp = stamp_from_post(request.POST)
+    if stamp["sign"] and not services.can_sign(user):
+        stamp["sign"] = False
+        messages.warning(request, "Подпись не поставлена: у вас нет права подписывать документы.")
+    if stamp["seal"] and not (user.is_superuser or user.has_perm("docflow.use_seal")):
+        stamp["seal"] = False
+        messages.warning(request, "Печать не поставлена: у вас нет права ставить печать.")
+    use_blank = blank != "plain"
+    doc.stamp = {**stamp, "blank": use_blank, "layout": "template"}
+    doc.save(update_fields=["stamp"])
+    signer = doc.signer or company.director
+    template = (order_blank() if blank == "order" else letter_blank()) or letter_blank() or order_blank()
+    if use_blank:
+        services.assign_blank_number(doc, user)
+    sign_s = services.signature_sample(signer) if stamp["sign"] else None
+    seal_s = services.seal_sample() if stamp["seal"] else None
+    sign_png = services.sign_png(signer, sign_s) if stamp["sign"] else None
+    seal_png = services.seal_png(seal_s) if stamp["seal"] else None
+    executor = doc.author
+    common = dict(sign_png=sign_png, seal_png=seal_png, blank_number=doc.blank_number if use_blank else "",
+                  boxes=stamp["boxes"] or None, letterhead=use_blank, executor=short_name(executor),
+                  executor_phone=(executor.phone if executor else "") or "")
+    pdf_kw = dict(common, sign=stamp["sign"], seal=stamp["seal"], sign_img=sign_png, seal_img=seal_png)
+    pdf_kw.pop("sign_png"), pdf_kw.pop("seal_png")
+    content = pdf.template_pdf(company, doc.summary, **pdf_kw)
+    doc.file.save(f"kadr-{doc.pk}.pdf", ContentFile(content), save=False)
+    doc.template = template if use_blank else None
+    doc.status = "signed" if stamp["sign"] else "registered"
+    doc.save(update_fields=["file", "template", "status"])
+    author = services.employee_of(user)
+    name = doc.title[:60].replace("/", "-")
+    _attach(doc, content, f"kadr-{doc.pk}-v.pdf", f"{name}.pdf", author,
+            "Сформирован по шаблону" + (" на фирменном бланке" if use_blank else " без бланка"), role="original")
+    blank_bytes = _blank_bytes(template)
+    if blank_bytes:
+        docx = blank_docx.template_docx(blank_bytes, text=doc.summary, keep_anchored=template.category == "letter",
+                                        **common)
+        _attach(doc, docx, f"kadr-{doc.pk}.docx", f"{name}.docx", author, "Тот же документ в Word — для правки")
+    jpg = pdf.template_jpeg(company, doc.summary, **pdf_kw)
+    _attach(doc, jpg, f"kadr-{doc.pk}.jpg", f"{name}.jpg", author, "Тот же документ картинкой JPEG")
+    if stamp["sign"] and signer:
+        Approval.objects.create(document=doc, step=1, role="signer", employee=signer, decision="signed",
+                                method="Изображение подписи на документе", decided_at=timezone.now())
+    for sample in (sign_s, seal_s):
+        if sample:
+            SealUsage.objects.create(seal=sample, document=doc, employee=author, action="use",
+                                     purpose=f"{doc.title[:80]} № {doc.number}")
+    what = " и ".join(x for x, on in (("подпись", stamp["sign"]), ("печать", stamp["seal"])) if on) or \
+        "без подписи и печати"
+    services.log(doc, "create", f"Сформирован по шаблону {'на фирменном бланке № ' + doc.blank_number if use_blank else 'без бланка'}"
+                 f", {what}; исполнитель: {short_name(executor) or '—'}", user)
 
 
 def build_letter(company, *, template, addressee, subject, body, signer, sign_mode, seal, obj=None, contract=None,
