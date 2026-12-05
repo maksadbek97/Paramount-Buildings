@@ -2,7 +2,8 @@
 
 Каждая страница системы рендерится через Django от имени демо-пользователя
 (с DEMO_MODE=True) и сохраняется как обычный HTML-файл со относительными ссылками.
-Формы показываются, но сохранение в статической версии не работает.
+Формы работают: всё, что сохранено на сайте по ссылке, хранится в браузере
+(static/sitestore.js, static/docstore.js, static/fingrid.js).
 """
 import re
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.test import Client, override_settings
 
 from objects.models import ConstructionObject
@@ -66,32 +68,14 @@ def object_pages():
     """Раздел «Объекты»: список, создание, карточка со всеми вкладками и формы внутри объекта,
     а также карточки записей, на которые ведут вкладки (заявки, отчёты, замечания, виды работ)."""
     from contracts.models import WorkContract, WorkLog
-    from core.object_views import NEW, TABS
+    from objects.models import SiteEmployee
     from quality.models import DailyReport, Remark
     from warehouse.models import PurchaseRequest
     pages = {"/objects/": "/objects/", "/objects/new/": "/objects/new/"}
     for pk in ConstructionObject.objects.values_list("pk", flat=True):
-        base = f"/objects/{pk}/"
-        pages[base] = base
-        pages[base + "edit/"] = base + "edit/"
-        for key, *_ in TABS[1:]:
-            pages[f"{base}{key}/"] = f"{base}{key}/"
-        pages[f"{base}output/"] = f"{base}output/"
-        for what in NEW:
-            pages[f"{base}new/{what}/"] = f"{base}new/{what}/"
-    from objects.models import EmployeeDocument, SiteEmployee, StaffTemplate
+        pages.update(one_object_pages(pk))
     for w in SiteEmployee.objects.all():  # сотрудники объекта: карточка, правка, загрузка и создание документов
-        base = f"/objects/{w.construction_object_id}/staff/{w.pk}/"
-        for sub in ["", "edit/"] + [f"upload/{k}/" for k in EmployeeDocument.Kind.values] + \
-                [f"create/{k}/" for k in EmployeeDocument.GENERATED] + \
-                [f"template/{k}/" for k in EmployeeDocument.Kind.values] + \
-                [f"template/{t.kind}/{t.pk}/" for t in StaffTemplate.objects.filter(is_active=True)] + \
-                ["doc/local/"] + [f"doc/{pk}/" for pk in w.docs.values_list("pk", flat=True)]:
-            pages[base + sub] = base + sub
-    from objects.models import ObjectSafetyDoc
-    for pk in ConstructionObject.objects.values_list("pk", flat=True):  # документы ОТ и ТБ объекта
-        for k in ObjectSafetyDoc.Kind.values:
-            pages[f"/objects/{pk}/safety/upload/{k}/"] = f"/objects/{pk}/safety/upload/{k}/"
+        pages.update(employee_pages(w))
     for name, model in [("purchases", PurchaseRequest), ("reports", DailyReport), ("remarks", Remark),
                         ("contracts", WorkContract)]:
         for pk in model.objects.values_list("pk", flat=True):
@@ -104,6 +88,64 @@ def object_pages():
     for pk in WorkLog.objects.filter(status="submitted").values_list("pk", flat=True):
         pages[f"/worklog/{pk}/review/"] = f"/worklog/{pk}/review/"
     return pages
+
+
+def one_object_pages(pk):
+    """Карточка одного объекта: все вкладки, правка, формы внутри объекта, загрузка документов ОТ и ТБ."""
+    from core.object_views import NEW, TABS
+    from objects.models import ObjectSafetyDoc
+    base = f"/objects/{pk}/"
+    subs = ["", "edit/", "output/"] + [f"{key}/" for key, *_ in TABS[1:]] + [f"new/{what}/" for what in NEW] + \
+        [f"safety/upload/{k}/" for k in ObjectSafetyDoc.Kind.values]
+    return {base + s: base + s for s in subs}
+
+
+def employee_pages(w):
+    """Карточка сотрудника объекта: правка, загрузка и создание документов, документы по шаблону."""
+    from objects.models import EmployeeDocument, StaffTemplate
+    base = f"/objects/{w.construction_object_id}/staff/{w.pk}/"
+    subs = ["", "edit/"] + [f"upload/{k}/" for k in EmployeeDocument.Kind.values] + \
+        [f"create/{k}/" for k in EmployeeDocument.GENERATED] + \
+        [f"template/{k}/" for k in EmployeeDocument.Kind.values] + \
+        [f"template/{t.kind}/{t.pk}/" for t in StaffTemplate.objects.filter(is_active=True)] + \
+        ["doc/local/"] + [f"doc/{pk}/" for pk in w.docs.values_list("pk", flat=True)]
+    return {base + s: base + s for s in subs}
+
+
+# Записи, созданные на сайте по ссылке, живут в браузере (static/sitestore.js). Чтобы у нового объекта и нового
+# сотрудника были свои карточки со всеми вкладками и формами, собираем страницы-заготовки: /objects/local/…
+# и /objects/<id>/staff/local/… Они рендерятся по временным записям с метками (ниже), которые браузер
+# заменяет данными сохранённой записи; временные записи в базе не остаются (откат транзакции).
+LOCAL_OBJECT = {"name": "Zzобъект", "code": "ZZ-000", "address": "Zzадрес", "status": "preparing"}
+LOCAL_EMPLOYEE = {"full_name": "Zzов Zzон Zzич", "iin": "Zzиин", "position": "Zzдолжность", "phone": "Zzтел",
+                  "address": "Zzжильё", "note": "Zzпримечание"}
+
+
+def local_pages():
+    """Страницы-заготовки для записей из браузера: (адрес файла, адрес в Django, замены в ссылках).
+    Генератор: карточка нового объекта рендерится, пока у него нет сотрудников, затем — карточки нового сотрудника."""
+    import datetime
+    from objects.models import SiteEmployee
+    tmp = ConstructionObject.objects.create(**LOCAL_OBJECT)
+    obj_swap = (f"/objects/{tmp.pk}/", "/objects/local/")
+
+    def items(urls, swaps):
+        for url in urls:
+            target = url
+            for a, b in swaps:
+                target = target.replace(a, b)
+            yield target, url, swaps
+    yield from items(one_object_pages(tmp.pk), [obj_swap])
+    for o in list(ConstructionObject.objects.all()):
+        w = SiteEmployee.objects.create(construction_object=o, hired_at=datetime.date(1901, 1, 1), **LOCAL_EMPLOYEE)
+        yield from items(employee_pages(w), [(f"/objects/{o.pk}/staff/{w.pk}/", f"/objects/{o.pk}/staff/local/"), obj_swap])
+
+
+def swap_links(html, swaps):
+    """Ссылки на временные записи -> адреса страниц-заготовок."""
+    for a, b in swaps:
+        html = html.replace(f'"{a}', f'"{b}').replace(f"'{a}", f"'{b}")
+    return html
 
 
 def docflow_pages():
@@ -181,20 +223,32 @@ class Command(BaseCommand):
             shutil.rmtree(out)
         with override_settings(ALLOWED_HOSTS=["testserver"], DEMO_MODE=True):
             for target, url in pages.items():
-                response = client.get(url)
-                if response.status_code != 200:
-                    raise CommandError(f"{url}: код ответа {response.status_code}")
-                html = self.make_static(response.content.decode(), target, url.split("?")[0])
-                path = out / target.lstrip("/") / "index.html"
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(html, encoding="utf-8")
-                self.stdout.write(f"  {url} -> {path.relative_to(out.parent)}")
+                self.render(client, out, target, url)
+            with transaction.atomic():  # страницы-заготовки для записей из браузера; временные записи откатываются
+                local = 0
+                for target, url, swaps in local_pages():
+                    self.render(client, out, target, url, swaps)
+                    local += 1
+                transaction.set_rollback(True)
 
         for static_dir in settings.STATICFILES_DIRS:
             shutil.copytree(static_dir, out / "static", dirs_exist_ok=True)
         if Path(settings.MEDIA_ROOT).exists():  # загруженные фото объектов и документы
             shutil.copytree(settings.MEDIA_ROOT, out / "media", dirs_exist_ok=True)
-        self.stdout.write(self.style.SUCCESS(f"Готово: {len(pages)} страниц в {out}"))
+        self.stdout.write(self.style.SUCCESS(f"Готово: {len(pages) + local} страниц в {out}"))
+
+    def render(self, client, out, target, url, swaps=()):
+        response = client.get(url)
+        if response.status_code != 200:
+            raise CommandError(f"{url}: код ответа {response.status_code}")
+        html = swap_links(response.content.decode(), swaps)
+        for a, b in swaps:
+            url = url.replace(a, b)
+        html = self.make_static(html, target, url.split("?")[0])
+        path = out / target.lstrip("/") / "index.html"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(html, encoding="utf-8")
+        self.stdout.write(f"  {url} -> {path.relative_to(out.parent)}")
 
     @staticmethod
     def make_static(html, target, base):

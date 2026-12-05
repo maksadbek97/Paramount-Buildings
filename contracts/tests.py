@@ -284,3 +284,24 @@ class DemoBuildTests(TestCase):
             self.assertIn('download="', docs)  # документы можно скачать
             pdfs = list((Path(tmp) / "media" / "company").rglob("*.pdf"))
             self.assertTrue(pdfs and pdfs[0].read_bytes().startswith(b"%PDF"))
+            # Сайт по ссылке сохраняет все разделы в браузере (static/sitestore.js): скрипт на каждой странице,
+            # старого «эта форма не сохраняет запись» нет, у нового объекта и сотрудника — страницы-заготовки.
+            self.assertIn("static/sitestore.js", home)
+            self.assertNotIn("не сохраняет запись", home)
+            for page in ("objects/local", "objects/local/staff", "objects/local/new/employee", "objects/local/edit",
+                         "objects/local/safety/upload/j_fire", "objects/local/staff/local",
+                         "objects/local/staff/local/upload/id_card", "objects/local/staff/local/template/application",
+                         "objects/local/staff/local/doc/local", "objects/1/staff/local",
+                         "objects/1/staff/local/edit", "objects/1/staff/local/template/application"):
+                self.assertTrue((Path(tmp) / page / "index.html").exists(), page)
+            card = (Path(tmp) / "objects/local/staff/local/index.html").read_text()
+            self.assertIn("Zzов Zzон Zzич", card)  # метки, которые браузер заменяет данными записи
+            self.assertIn('href="../../../../objects/local/staff/local/upload/id_card/"', card)
+            self.assertNotRegex(card, r'href="[./]*objects/\d+/staff/\d+/')  # ссылок на временные записи нет
+            tab = (Path(tmp) / "objects/local/staff/index.html").read_text()
+            self.assertNotIn("Zzов", tab)  # у нового объекта сотрудников нет, пока их не добавят в браузере
+            # временные записи для заготовок в базе не остаются
+            self.assertFalse(ConstructionObject.objects.filter(name="Zzобъект").exists())
+            from objects.models import SiteEmployee
+            self.assertFalse(SiteEmployee.objects.filter(full_name__startswith="Zz").exists())
+            self.assertFalse((Path(tmp) / "objects/1" / "index.html").read_text().count("Zzобъект"))

@@ -695,8 +695,8 @@ def staff_upload(request, pk, wid, kind="other"):
     return form_page(request, EmployeeDocumentForm, f"{label} — {worker.full_name}", done,
                      form_kwargs={"employee": worker, "kind": kind}, back=card, submit="Загрузить",
                      subtitle="Сфотографируйте документ телефоном или выберите скан / файл. Он сохранится в карточке "
-                              "сотрудника на этом объекте." + (" На сайте по ссылке (демо) файл не сохраняется — "
-                                                               "загрузка работает в рабочей системе на сервере."
+                              "сотрудника на этом объекте." + (" На сайте по ссылке (демо) файл сохраняется "
+                                                               "в этом браузере."
                                                                if getattr(settings, "DEMO_MODE", False) else ""),
                      extra=_staff_ctx(obj, worker))
 
@@ -766,8 +766,7 @@ def safety_upload(request, pk, kind="other"):
     label = dict(ObjectSafetyDoc.Kind.choices)[kind]
     return form_page(request, SafetyDocForm, label, done, form_kwargs={"obj": obj, "kind": kind}, back=back,
                      submit="Загрузить", subtitle=f"Объект «{obj.name}». Сфотографируйте документ или выберите скан / "
-                     "файл." + (" На сайте по ссылке (демо) файл не сохраняется — загрузка работает в рабочей "
-                               "системе на сервере." if getattr(settings, "DEMO_MODE", False) else ""),
+                     "файл." + (" На сайте по ссылке (демо) файл сохраняется в этом браузере." if getattr(settings, "DEMO_MODE", False) else ""),
                      extra=_staff_ctx(obj))
 
 

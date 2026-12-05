@@ -74,7 +74,8 @@
   var SKIP_NAME = /^(csrfmiddlewaretoken|_draft_page|_draft_form)$/;
   var SKIP_TYPE = /^(password|file|submit|button|reset|image|hidden)$/;
   var TEXTY = /^(text|number|date|datetime-local|time|month|email|tel|url|search|textarea|select-one|select-multiple)$/;
-  var page = location.pathname;
+  // карточки новых записей сайта по ссылке (…/local/…) — одна страница на много записей: черновик у каждой свой
+  var page = location.pathname + (/\/local\//.test(location.pathname) ? location.hash.replace(/&?(id|local)=[^&]*/g, '') : '');
 
   function fieldsOf(f) {
     return Array.prototype.filter.call(f.elements, function (x) { return x.name && !SKIP_NAME.test(x.name) && !SKIP_TYPE.test(x.type || ''); });
@@ -147,8 +148,8 @@
           if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = p[0]; f.appendChild(h); }
           h.value = p[1];
         });
-        // На сайте по ссылке «Документы» сохраняют форму в браузере сами — черновик больше не нужен
-        if (!SERVER && page.indexOf('/documents/') >= 0) lsSet(localKey(key), null);
+        // На сайте по ссылке каждая форма сохраняет запись в браузере сама (docstore.js, sitestore.js) — черновик больше не нужен
+        if (!SERVER) lsSet(localKey(key), null);
       });
       if (saved && saved.data && !same(saved.data, initial)) {
         apply(f, saved.data);

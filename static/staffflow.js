@@ -85,7 +85,7 @@
       var st = state('loc:' + r.id) || {status: 'created'};
       if (empty) { empty.parentNode.remove(); empty = null; }
       var tr = document.createElement('tr');
-      var link = r.cardHref ? r.cardHref + 'doc/local/#id=' + r.id : '#';
+      var ctx = r.ctx ? r.ctx.replace(/^#/, '&') : '', link = r.cardHref ? r.cardHref + 'doc/local/#id=' + r.id + ctx : '#';
       tr.setAttribute('data-kind', r.journal || 'internal'); tr.setAttribute('data-obj', r.objId || '');
       tr.setAttribute('data-year', (r.date || '').slice(0, 4)); tr.setAttribute('data-status', st.status);
       tr.setAttribute('data-q', ((r.number || '') + ' ' + (r.name || '') + ' ' + (r.empName || '')).toLowerCase());
@@ -94,7 +94,7 @@
         '<td data-label="Дата рег." class="nowrap">' + (st.regDate ? esc(day(st.regDate)) : '—') + '</td>' +
         '<td data-label="Тип">' + esc(r.kindLabel || '') + '</td>' +
         '<td data-label="Название"><a class="doclink" href="' + esc(link) + '">' + esc((r.name || '') + (r.empName ? ': ' + r.empName : '')) + '</a></td>' +
-        '<td data-label="ФИО сотрудника">' + (r.cardHref ? '<a href="' + esc(r.cardHref) + '">' + esc(r.empName || '') + '</a>' : esc(r.empName || '')) + '</td>' +
+        '<td data-label="ФИО сотрудника">' + (r.cardHref ? '<a href="' + esc(r.cardHref + (r.ctx || '')) + '">' + esc(r.empName || '') + '</a>' : esc(r.empName || '')) + '</td>' +
         '<td data-label="Объект">' + esc(r.objName || '') + '</td>' +
         '<td data-label="Ответственный">' + esc(r.who || '—') + '</td>' +
         '<td data-label="Статус"><span class="dst t-' + TONE[st.status] + '">' + LABEL[st.status] + '</span></td>' +
@@ -110,7 +110,7 @@
   var who = root.getAttribute('data-who') || '', key, rec = null;
   if (root.hasAttribute('data-local')) {
     var id = (/id=([\w-]+)/.exec(location.hash) || [])[1];
-    rec = ((read(DOCS)[root.getAttribute('data-emp')] || []).filter(function (r) { return r.id === id; }))[0] || null;
+    rec = ((read(DOCS)[(window.PBCtx && PBCtx.empKey) || root.getAttribute('data-emp')] || []).filter(function (r) { return r.id === id; }))[0] || null;
     if (!rec) { $('[data-sf-name]').textContent = 'Документ не найден в этом браузере'; return; }
     key = 'loc:' + rec.id;
     $('[data-sf-name]').textContent = rec.name; $('[data-sf-crumb]').textContent = rec.name;
