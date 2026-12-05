@@ -12,15 +12,24 @@ from django.db import transaction
 
 from core.forms import StyledMixin
 
-from .models import EmployeeDocument, SiteEmployee
+from .models import EmployeeDocument, ObjectSafetyDoc, SiteEmployee
 
 # вид документа сотрудника -> (тип документа в документообороте, дело номенклатуры)
 # 02-01 — трудовые договоры, 02-02 — приказы по личному составу, 02-03 — личные дела работников
 DOCFLOW_KIND = {
     "application": ("internal", "02-03"), "order": ("order", "02-02"), "contract": ("contract", "02-01"),
-    "med075": ("internal", "02-03"), "id_card": ("internal", "02-03"), "diploma": ("internal", "02-03"),
+    "med075": ("internal", "02-03"), "id_card": ("internal", "02-03"), "diploma": ("internal", "02-06"),
+    "prom_safety": ("internal", "02-06"), "fire_min": ("internal", "02-06"), "electro": ("internal", "02-06"),
     "safety": ("internal", "06-03"), "other": ("internal", "02-03"),
 }
+# документы ОТ и ТБ объекта: журналы инструктажей — 06-03, приказы о назначении ответственных — 06-01,
+# договор страхования — 04-02 (договоры услуг)
+SAFETY_KIND = {
+    "j_intro": ("internal", "06-03"), "j_work": ("internal", "06-03"), "j_fire": ("internal", "06-05"),
+    "insurance": ("contract", "04-02"), "o_chief": ("order", "06-01"), "o_foreman": ("order", "06-01"),
+    "o_engineer": ("order", "06-01"), "o_mech": ("order", "06-01"), "other": ("internal", "06-02"),
+}
+SAFETY_REGISTER_BY_DEFAULT = {"insurance", "o_chief", "o_foreman", "o_engineer", "o_mech"}
 REGISTER_BY_DEFAULT = {"application", "order", "contract"}
 
 
@@ -79,36 +88,80 @@ class EmployeeDocumentForm(StyledMixin, forms.ModelForm):
 
 
 def register(edoc, user=None):
-    """Регистрирует документ сотрудника в документообороте: номер по журналу, дело номенклатуры, объект.
-    Файл не копируется — документ ссылается на тот же файл. Возвращает рег. номер или "" (если нет журнала)."""
+    """Регистрирует документ сотрудника или документ ОТ и ТБ объекта в документообороте: номер по журналу,
+    дело номенклатуры, объект. Файл не копируется — документ ссылается на тот же файл.
+    Возвращает рег. номер или "" (если нет журнала)."""
     from docflow import services
     from docflow.models import CaseFile, Document, DocumentFile
     if edoc.document_id:
         return edoc.document.number
-    emp = edoc.employee
-    kind, case_index = DOCFLOW_KIND.get(edoc.kind, ("internal", "02-03"))
     label = edoc.get_kind_display()
+    if isinstance(edoc, ObjectSafetyDoc):
+        obj, person, salary = edoc.construction_object, "", None
+        kind, case_index = SAFETY_KIND.get(edoc.kind, ("internal", "06-02"))
+        subtype, title, where = f"Охрана труда · {label}", edoc.title or label, "в документах ОТ и ТБ объекта"
+    else:
+        emp = edoc.employee
+        obj, person, salary = emp.construction_object, emp.full_name, emp.salary
+        kind, case_index = DOCFLOW_KIND.get(edoc.kind, ("internal", "02-03"))
+        subtype, title = f"Кадровый документ · {label}", f"{edoc.title or label}: {emp.full_name}"
+        where = "в карточке сотрудника объекта"
     try:
         with transaction.atomic():
             doc = Document.objects.create(
-                kind=kind, subtype=f"Кадровый документ · {label}", title=f"{edoc.title or label}: {emp.full_name}",
-                doc_date=edoc.doc_date or date.today(), construction_object=emp.construction_object,
-                counterparty=emp.full_name if kind == "contract" else "", contract_type="other" if kind == "contract"
-                else "", amount=(emp.salary or None) if kind == "contract" else None, file=edoc.file.name,
-                case=CaseFile.by_index(case_index), status="draft", confidential=True,
+                kind=kind, subtype=subtype, title=title[:255], doc_date=edoc.doc_date or date.today(),
+                construction_object=obj, counterparty=person if kind == "contract" else "",
+                contract_type="other" if kind == "contract" else "",
+                amount=(salary or None) if kind == "contract" and person else None, file=edoc.file.name,
+                valid_until=edoc.valid_until if kind == "contract" else None,
+                case=CaseFile.by_index(case_index), status="draft", confidential=bool(person),
                 author=services.employee_of(user))
-            services.log(doc, "create", f"Загружен в карточке сотрудника объекта «{emp.construction_object}»", user)
+            services.log(doc, "create", f"Загружен {where} «{obj}»", user)
             services.register(doc, user)
             doc.status = "registered"
             doc.save(update_fields=["status"])
             DocumentFile.objects.create(document=doc, file=edoc.file.name, name=edoc.file.name.rsplit("/", 1)[-1],
                                         role="scan", author=services.employee_of(user),
-                                        comment=f"{label} — {emp.full_name}")
+                                        comment=f"{label}" + (f" — {person}" if person else ""))
     except services.ActionError:
         return ""
     edoc.document = doc
     edoc.save(update_fields=["document"])
     return doc.number
+
+
+class SafetyDocForm(StyledMixin, forms.ModelForm):
+    register = forms.BooleanField(label="Зарегистрировать в Едином журнале (присвоить рег. номер)", required=False)
+
+    class Meta:
+        model = ObjectSafetyDoc
+        fields = ["kind", "title", "file", "doc_date", "valid_until"]
+        widgets = {"file": forms.ClearableFileInput(attrs={"accept": "image/*,application/pdf,.doc,.docx,.xls,.xlsx"})}
+
+    def __init__(self, *args, obj=None, kind=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.obj = obj
+        self.fields["file"].required = True
+        self.fields["file"].help_text = "Фото с телефона, скан, PDF или Word — до 20 МБ."
+        if kind:
+            self.initial.setdefault("kind", kind)
+        if not self.is_bound:
+            self.initial.setdefault("register", (self.initial.get("kind") or kind) in SAFETY_REGISTER_BY_DEFAULT)
+        self.fields["register"].help_text = ("Документ получит номер по журналу и появится в «Документах → Единый "
+                                             "журнал». Файл останется в объекте.")
+
+    def clean_file(self):
+        f = self.cleaned_data.get("file")
+        if f and getattr(f, "size", 0) > 20 * 1024 * 1024:
+            raise forms.ValidationError("Файл больше 20 МБ.")
+        return f
+
+    def save(self, commit=True):
+        doc = super().save(commit=False)
+        doc.construction_object = self.obj
+        if commit:
+            doc.save()
+        return doc
 
 
 def _money(v):

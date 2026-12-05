@@ -400,6 +400,37 @@ def notifications(request):
 
 
 @login_required
+def backup(request):
+    """Резервная копия: скачать архив со всеми данными и файлами (только руководитель)."""
+    from django.http import HttpResponse
+
+    from . import backup as bk
+    if not request.user.is_superuser:
+        return render(request, "objects/denied.html", status=403)
+    if request.GET.get("download"):
+        data, m = bk.export_bytes()
+        AuditLog.objects.create(user=request.user, action=AuditLog.Action.UPDATE, module="Резервная копия",
+                                object_repr=f"Скачана копия: записей {m['records']}, файлов {m['files']}")
+        resp = HttpResponse(data, content_type="application/zip")
+        name = f"paramount-backup-{timezone.localtime():%Y-%m-%d-%H%M}.zip"
+        resp["Content-Disposition"] = f'attachment; filename="{name}"'
+        return resp
+    from pathlib import Path
+
+    from django.conf import settings
+
+    from objects.models import EmployeeDocument, SiteEmployee
+    media = Path(settings.MEDIA_ROOT)
+    files = [p for p in media.rglob("*") if p.is_file()] if media.exists() else []
+    stats = [("Объекты", ConstructionObject.objects.count()), ("Сотрудники объектов", SiteEmployee.objects.count()),
+             ("Документы сотрудников", EmployeeDocument.objects.count()),
+             ("Записей в журнале изменений", AuditLog.objects.count()), ("Загруженных файлов", len(files)),
+             ("Объём файлов, МБ", round(sum(p.stat().st_size for p in files) / 1048576, 1))]
+    return render(request, "backup.html", {"stats": stats, "db": settings.DATABASES["default"]["NAME"],
+                                           "media": media})
+
+
+@login_required
 def profile(request):
     """Профиль пользователя: кто вошёл, роль, связанный сотрудник."""
     u = request.user

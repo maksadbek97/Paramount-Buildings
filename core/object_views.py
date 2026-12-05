@@ -18,9 +18,9 @@ from django.urls import reverse
 from contracts.forms import ContractForm, PaymentForm, WorkLogForm
 from contracts.models import Assignment, Payment, WorkContract, WorkLog, summary
 from objects.forms import MediaForm, SafetyForm, TransportForm
-from objects.models import (ConstructionObject, EmployeeDocument, ObjectDocument, SafetyRecord, SiteEmployee,
-                            TransportRequest)
-from objects.staffdocs import EmployeeDocumentForm, SiteEmployeeForm
+from objects.models import (ConstructionObject, EmployeeDocument, ObjectDocument, ObjectSafetyDoc, SafetyRecord,
+                            SiteEmployee, TransportRequest)
+from objects.staffdocs import EmployeeDocumentForm, SafetyDocForm, SiteEmployeeForm
 from quality.forms import DailyReportForm, RemarkForm
 from quality.models import Remark
 from staff.models import Task
@@ -136,7 +136,8 @@ def _counts(obj, contracts):
     open_req = PurchaseRequest.objects.filter(construction_object=obj, status__in=PurchaseRequest.OPEN).count()
     late_tasks = obj.tasks.exclude(status="done").filter(due_date__lt=today).count()
     approvals = len(_approvals(obj))
-    safety_bad = sum(r.is_open for r in obj.safety.all())
+    have = set(obj.safety_docs.values_list("kind", flat=True))
+    safety_bad = sum(r.is_open for r in obj.safety.all()) + sum(1 for k in ObjectSafetyDoc.REQUIRED if k not in have)
     counts = {
         "work": len(contracts), "purchases": open_req, "materials": arriving,
         "tasks": obj.tasks.exclude(status="done").count(),
@@ -373,6 +374,10 @@ def _documents(obj):
         docs.append({"cat": "staff", "type": d.get_kind_display(), "title": f"{d}: {d.employee}", "number": "",
                      "date": d.doc_date, "url": reverse("object_staff_card", args=[obj.pk, d.employee_id]),
                      "status": "Загружен", "file": d.main_file.url if d.main_file else ""})
+    for d in obj.safety_docs.filter(document__isnull=True):
+        docs.append({"cat": "safety", "type": "ОТ и ТБ", "title": str(d), "number": "", "date": d.doc_date,
+                     "url": tab_url(obj, "safety"), "status": "Загружен",
+                     "file": d.main_file.url if d.main_file else ""})
     for d in obj.docflow.all():
         docs.append({"cat": "docflow", "type": d.get_kind_display(), "title": d.title, "number": d.number,
                      "date": d.doc_date, "url": reverse("docflow_detail", args=[d.pk]),
@@ -381,7 +386,7 @@ def _documents(obj):
     return docs
 
 
-DOC_CATS = [("docflow", "Документооборот"), ("staff", "Сотрудники"), ("files", "Файлы"), ("purchases", "Закупки"), ("estimates", "Сметы"), ("reports", "Отчёты"),
+DOC_CATS = [("docflow", "Документооборот"), ("staff", "Сотрудники"), ("safety", "ОТ и ТБ"), ("files", "Файлы"), ("purchases", "Закупки"), ("estimates", "Сметы"), ("reports", "Отчёты"),
             ("quality", "Качество"), ("transport", "Транспорт")]
 
 
@@ -435,7 +440,11 @@ def _tab_remarks(request, obj, contracts):
 
 def _tab_safety(request, obj, contracts):
     items = list(obj.safety.select_related("instructor"))
-    return {"briefings": [i for i in items if i.kind == "briefing"],
+    slots = ObjectSafetyDoc.slots(obj)
+    req = [x for x in slots if x["required"]]
+    return {"slots": slots, "slots_done": sum(1 for x in req if x["docs"]), "slots_req": len(req),
+            "slots_missing": [x["label"] for x in req if not x["docs"]],
+            "docs_expired": sum(d.expired for x in slots for d in x["docs"]),"briefings": [i for i in items if i.kind == "briefing"],
             "permits": [i for i in items if i.kind == "permit"],
             "incidents": [i for i in items if i.kind == "incident"],
             "expired": sum(i.expired for i in items), "expiring": sum(i.expiring for i in items)}
@@ -454,7 +463,8 @@ HISTORY_GROUPS = [
     ("money", "Финансы", ("Платежи по договорам", "Финансовые операции", "Сметы")),
     ("quality", "Качество и задачи", ("Замечания", "Задачи")),
     ("reports", "Отчёты и документы", ("Ежедневные отчёты", "Документы", "Фото и видео")),
-    ("site", "Транспорт и охрана труда", ("Транспорт и техника", "Охрана труда")),
+    ("site", "Транспорт и охрана труда", ("Транспорт и техника", "Охрана труда", "Документы по ОТ и ТБ объектов")),
+    ("staff", "Сотрудники", ("Сотрудники объекта", "Документы сотрудников")),
 ]
 
 
@@ -722,11 +732,40 @@ def staff_generate(request, pk, wid, what):
             doc.save(update_fields=["subtype", "journal", "confidential"])
 
     def after(doc):
-        EmployeeDocument.objects.create(employee=worker, kind=what, document=doc, doc_date=doc.doc_date,
-                                        title=title)
+        from . import audit
+        edoc = EmployeeDocument.objects.create(employee=worker, kind=what, document=doc, doc_date=doc.doc_date,
+                                               title=title)
+        audit.log(request, edoc, AuditLog.Action.CREATE)
         return card
     return create_document(request, kind, title=f"{title} — {worker.full_name}",
                            subtitle="Текст уже заполнен по данным сотрудника и объекта — проверьте и при необходимости "
                                     "поправьте. Номер присвоится при создании, документ сразу попадёт в Единый журнал "
                                     "и в карточку сотрудника.",
                            back=card, initial=initial, prepare=prepare, after=after, extra=_staff_ctx(obj, worker))
+
+
+@login_required
+def safety_upload(request, pk, kind="other"):
+    """Документ ОТ и ТБ объекта: журнал инструктажа, договор страхования, приказ по ТБ — фото, скан или файл."""
+    from django.contrib import messages
+
+    from objects import staffdocs
+    if kind not in ObjectSafetyDoc.Kind.values:
+        raise Http404
+    obj = get_object_or_404(ConstructionObject, pk=pk)
+    back = tab_url(obj, "safety")
+
+    def done(d):
+        if request.POST.get("register"):
+            number = staffdocs.register(d, request.user)
+            if number:
+                messages.success(request, f"Документ зарегистрирован: № {number}")
+            else:
+                messages.warning(request, "Файл сохранён, но не зарегистрирован: нет журнала регистрации.")
+        return back
+    label = dict(ObjectSafetyDoc.Kind.choices)[kind]
+    return form_page(request, SafetyDocForm, label, done, form_kwargs={"obj": obj, "kind": kind}, back=back,
+                     submit="Загрузить", subtitle=f"Объект «{obj.name}». Сфотографируйте документ или выберите скан / "
+                     "файл." + (" На сайте по ссылке (демо) файл не сохраняется — загрузка работает в рабочей "
+                               "системе на сервере." if getattr(settings, "DEMO_MODE", False) else ""),
+                     extra=_staff_ctx(obj))

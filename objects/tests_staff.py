@@ -50,9 +50,9 @@ class SiteStaffTests(TestCase):
     def test_staff_tab_and_card_show_missing_documents(self):
         r = self.client.get(reverse("object_tab", args=[self.obj.pk, "staff"]))
         self.assertContains(r, "Жумабаев Ерлан Серикович")
-        self.assertContains(r, "0 из 5")
+        self.assertContains(r, "0 из 8")
         r = self.client.get(reverse("object_staff_card", args=[self.obj.pk, self.w.pk]))
-        self.assertContains(r, "Медицинская справка 075")
+        self.assertContains(r, "Мед. справка 075 (с флюорографией)")
         self.assertContains(r, "Не хватает")
         self.assertContains(r, reverse("object_staff_generate", args=[self.obj.pk, self.w.pk, "order"]))
 
@@ -64,7 +64,7 @@ class SiteStaffTests(TestCase):
 
     def test_upload_scan_without_registration(self):
         url = reverse("object_staff_upload", args=[self.obj.pk, self.w.pk, "med075"])
-        self.assertContains(self.client.get(url), "Медицинская справка 075")
+        self.assertContains(self.client.get(url), "Мед. справка 075 (с флюорографией)")
         r = self.client.post(url, {"kind": "med075", "doc_date": "2026-12-01", "valid_until": "2027-12-01",
                                    "file": SimpleUploadedFile("spravka.png", PNG, "image/png")})
         self.assertRedirects(r, reverse("object_staff_card", args=[self.obj.pk, self.w.pk]))
@@ -72,7 +72,7 @@ class SiteStaffTests(TestCase):
         self.assertEqual(d.kind, "med075")
         self.assertTrue(d.is_image)
         self.assertIsNone(d.document)
-        self.assertNotIn("Медицинская справка 075", self.w.missing)
+        self.assertNotIn("Мед. справка 075 (с флюорографией)", self.w.missing)
         # загруженный скан виден во вкладке «Документы» объекта
         self.assertContains(self.client.get(reverse("object_tab", args=[self.obj.pk, "docs"])), "Сотрудники")
 
@@ -127,3 +127,71 @@ class SiteStaffTests(TestCase):
         r = self.client.get(reverse("docflow_register"))
         self.assertContains(r, "01-03/1-ОД")
         self.assertNotContains(r, "Черновик без номера")
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class SafetyDocsAndBackupTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.boss = get_user_model().objects.create_superuser("boss", password="x")
+        Journal.objects.create(name="Приказы", kind="order", suffix="ОД", digits=3)
+        cls.obj = ConstructionObject.objects.create(code="AST-01", name="ЖК Атлант", status="in_progress")
+
+    def setUp(self):
+        self.client.force_login(self.boss)
+
+    def test_safety_tab_lists_required_object_documents(self):
+        r = self.client.get(reverse("object_tab", args=[self.obj.pk, "safety"]))
+        for label in ("Журнал вводного инструктажа", "Договор страхования работников",
+                      "Приказ по ТБ на начальника участка"):
+            self.assertContains(r, label)
+        self.assertContains(r, "Не хватает")
+
+    def test_upload_safety_order_registers_it(self):
+        url = reverse("object_safety_upload", args=[self.obj.pk, "o_chief"])
+        r = self.client.post(url, {"kind": "o_chief", "doc_date": "2026-12-01", "register": "on",
+                                   "file": SimpleUploadedFile("prikaz.pdf", b"%PDF-1.4", "application/pdf")})
+        self.assertRedirects(r, reverse("object_tab", args=[self.obj.pk, "safety"]))
+        d = self.obj.safety_docs.get()
+        self.assertTrue(d.reg_number.startswith("06-01/"))
+        self.assertEqual(d.document.kind, "order")
+
+    def test_employee_certificates_with_term(self):
+        w = SiteEmployee.objects.create(construction_object=self.obj, full_name="Садыков Бауыржан")
+        r = self.client.get(reverse("object_staff_card", args=[self.obj.pk, w.pk]))
+        for label in ("Квалификационное удостоверение по профессии", "Удостоверение по промышленной безопасности",
+                      "Удостоверение по пожарно-техническому минимуму", "Удостоверение по электробезопасности"):
+            self.assertContains(r, label)
+        self.assertIn("Удостоверение по промышленной безопасности", w.missing)
+
+    def test_staff_changes_are_in_object_history(self):
+        self.client.post(reverse("object_new", args=[self.obj.pk, "employee"]), {
+            "construction_object": self.obj.pk, "full_name": "Ибраев Руслан", "status": "active", "salary": "0"})
+        self.assertTrue(self.obj.history.filter(module="Сотрудники объекта").exists())
+
+    def test_backup_roundtrip_keeps_data_and_files(self):
+        import io
+
+        from core.backup import export_zip, import_zip
+        w = SiteEmployee.objects.create(construction_object=self.obj, full_name="Жумабаев Ерлан")
+        d = EmployeeDocument(employee=w, kind="med075")
+        d.file.save("spravka.png", SimpleUploadedFile("spravka.png", PNG), save=True)
+        r = self.client.get(reverse("backup") + "?download=1")
+        self.assertEqual(r["Content-Type"], "application/zip")
+        buf = io.BytesIO()
+        m = export_zip(buf)
+        self.assertGreaterEqual(m["files"], 1)
+        name = d.file.name
+        d.file.delete(save=False)
+        SiteEmployee.objects.all().delete()
+        ConstructionObject.objects.all().delete()
+        buf.seek(0)
+        with self.assertRaises(ValueError):  # не пустая база без --replace
+            ConstructionObject.objects.create(name="Временный")
+            import_zip(buf)
+        buf.seek(0)
+        import_zip(buf, replace=True)
+        w = SiteEmployee.objects.get(full_name="Жумабаев Ерлан")
+        self.assertEqual(w.construction_object.name, "ЖК Атлант")
+        self.assertEqual(w.docs.get().file.name, name)
+        self.assertTrue(w.docs.get().file.storage.exists(name))
