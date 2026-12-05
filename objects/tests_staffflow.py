@@ -1,0 +1,195 @@
+"""Заявление сотрудника и другие кадровые документы по шаблону: создание, печать, подписанный скан, статусы,
+Единый журнал без дубликатов, история операций."""
+import tempfile
+from datetime import date
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from company.models import Company
+from docflow.models import Document, Journal
+from staff.models import Employee
+
+from . import stafftemplates as st
+from .models import ConstructionObject, EmployeeDocument, SiteEmployee, StaffTemplate
+
+MEDIA = tempfile.mkdtemp()
+PNG = (b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+       b"\x00\x00\x00\rIDATx\x9cc\xf8\xff\xff?\x00\x05\xfe\x02\xfe\xa7\x9a\xa0\xa0\x00\x00\x00\x00IEND\xaeB`\x82")
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class StaffFlowTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        cls.boss = get_user_model().objects.create_superuser("boss", password="x", first_name="Нурбек",
+                                                             last_name="Балтаев")
+        cls.director = Employee.objects.create(full_name="Балтаев Нурбек Шарипжанулы", user=cls.boss)
+        company = Company.get()
+        company.director, company.name = cls.director, "ТОО «Paramount Buildings»"
+        company.save()
+        for kind, name, prefix, suffix in [("order", "Приказы", "", "ОД"), ("internal", "Внутренние", "ВН", "")]:
+            Journal.objects.create(name=name, kind=kind, prefix=prefix, suffix=suffix, digits=3)
+        cls.obj = ConstructionObject.objects.create(code="AST-01", name="ЖК Атлант", status="in_progress",
+                                                    city="Астана")
+        cls.w = SiteEmployee.objects.create(construction_object=cls.obj, full_name="Жумабаев Ерлан Серикович",
+                                            iin="880412300517", position="Каменщик", phone="+7 701 455 12 30",
+                                            address="г. Астана, ул. Абая, 10", hired_at=date(2026, 12, 1))
+        cls.tpl = StaffTemplate.objects.get(kind="application")  # заявление — создано миграцией
+
+    def setUp(self):
+        self.client.force_login(self.boss)
+
+    def tpl_url(self, kind="application"):
+        return reverse("object_staff_template", args=[self.obj.pk, self.w.pk, kind])
+
+    def create(self, kind="application"):
+        r = self.client.get(self.tpl_url(kind))
+        r = self.client.post(self.tpl_url(kind), {"text": r.context["text"], "number_preview": r.context["number"],
+                                                  "doc_date": "2026-11-28", "stamp_form": "1"})
+        edoc = EmployeeDocument.objects.filter(employee=self.w, kind=kind).latest("pk")
+        self.assertRedirects(r, reverse("object_staff_doc", args=[self.obj.pk, self.w.pk, edoc.pk]),
+                             fetch_redirect_response=False)
+        return edoc
+
+    def doc_url(self, edoc, name="object_staff_doc", *extra):
+        return reverse(name, args=[self.obj.pk, self.w.pk, edoc.pk, *extra])
+
+    def test_application_template_is_users_text(self):
+        names = [st.norm(n) for n in self.tpl.fields]
+        for n in ("должность_руководителя", "фио_руководителя", "фио_сотрудника", "иин_сотрудника",
+                  "адрес_сотрудника", "телефон_сотрудника", "название_организации", "должность_сотрудника",
+                  "дата_начала_работы", "название_объекта", "город", "дата_заявления"):
+            self.assertIn(n, names)
+        self.assertEqual(self.tpl.blank, "plain")
+
+    def test_card_has_create_application_button(self):
+        r = self.client.get(reverse("object_staff_card", args=[self.obj.pk, self.w.pk]))
+        self.assertContains(r, "Создать заявление")
+        self.assertContains(r, "г. Астана, ул. Абая, 10")
+
+    def test_form_autofills_employee_data_without_stamp(self):
+        r = self.client.get(self.tpl_url())
+        text = r.context["text"]
+        for part in ("от Жумабаев Ерлан Серикович", "ИИН: 880412300517", "Адрес проживания: г. Астана, ул. Абая, 10",
+                     "Телефон: +7 701 455 12 30", "в ТОО «Paramount Buildings» на должность Каменщик с 01.12.2026",
+                     "на строительном объекте ЖК Атлант, расположенном в городе Астана", "Балтаев Н. Ш."):
+            self.assertIn(part, text)
+        self.assertContains(r, "Создать заявление")
+        self.assertNotContains(r, 'id="pbUseSign" checked')
+
+    def test_create_makes_preliminary_journal_record(self):
+        edoc = self.create()
+        doc = edoc.document
+        self.assertEqual(edoc.status, "created")
+        self.assertEqual(edoc.created_by, self.boss)
+        self.assertTrue(doc.number)
+        self.assertIsNone(doc.reg_date)  # дата регистрации — после регистрации
+        self.assertEqual(doc.status, "draft")
+        self.assertTrue(doc.file.name.endswith(".pdf"))
+        self.assertEqual(doc.stamp.get("sign"), False)  # заявление сотрудник подписывает сам
+        self.assertTrue(doc.uid.startswith("DOC-"))
+        r = self.client.get(reverse("docflow_register"))
+        self.assertContains(r, doc.number)
+        self.assertContains(r, "Жумабаев Ерлан Серикович")
+        self.assertContains(r, "Создан")
+        for col in ("Дата создания", "Тип", "ФИО сотрудника", "Ответственный", "Статус", "Исходный документ",
+                    "Подписанная копия"):
+            self.assertContains(r, col)
+        r = self.client.get(self.doc_url(edoc))
+        self.assertContains(r, doc.number)
+        self.assertContains(r, "Загрузить подписанную копию")
+        self.assertContains(r, "Создание")
+
+    def test_print_and_download_are_tracked(self):
+        edoc = self.create()
+        r = self.client.get(self.doc_url(edoc, "object_staff_doc_track", "view"))
+        self.assertEqual(r.status_code, 302)
+        edoc.refresh_from_db()
+        self.assertEqual(edoc.status, "created")  # просмотр не меняет статус
+        self.client.get(self.doc_url(edoc, "object_staff_doc_track", "print"))
+        self.client.get(self.doc_url(edoc, "object_staff_doc_track", "pdf"))
+        edoc.refresh_from_db()
+        self.assertEqual(edoc.status, "awaiting")
+        texts = list(edoc.document.events.values_list("text", flat=True))
+        self.assertTrue(any("Распечатал" in t for t in texts))
+        self.assertTrue(any("Скачал PDF" in t for t in texts))
+        self.assertEqual(self.client.get(self.doc_url(edoc, "object_staff_doc_track", "bogus")).status_code, 404)
+
+    def test_upload_signed_scan_keeps_original_and_updates_same_record(self):
+        edoc = self.create()
+        doc = edoc.document
+        original, records = doc.file.read(), Document.objects.exclude(number="").count()
+        r = self.client.post(self.doc_url(edoc, "object_staff_doc_signed"),
+                             {"signed": SimpleUploadedFile("скан.png", PNG, content_type="image/png")})
+        self.assertEqual(r.status_code, 302)
+        edoc.refresh_from_db()
+        doc.refresh_from_db()
+        self.assertEqual(edoc.status, "signed")
+        self.assertTrue(edoc.signed_file.name.endswith(".png"))
+        self.assertEqual(edoc.signed_by, self.boss)
+        self.assertIsNotNone(edoc.signed_at)
+        self.assertEqual(doc.status, "signed")
+        with doc.file.open("rb") as f:
+            self.assertEqual(f.read(), original)  # исходный документ не изменён
+        self.assertEqual(Document.objects.exclude(number="").count(), records)  # без дубликата в журнале
+        self.assertTrue(doc.files.filter(role="signed").exists())
+        r = self.client.get(reverse("docflow_register"))
+        self.assertContains(r, "Подписан и загружен")
+        self.assertContains(r, edoc.signed_file.url)
+        self.assertEqual(r.content.decode().count(doc.number + "</a>"), 1)
+
+    def test_upload_rejects_other_formats(self):
+        edoc = self.create()
+        self.client.post(self.doc_url(edoc, "object_staff_doc_signed"),
+                         {"signed": SimpleUploadedFile("scan.docx", b"x")})
+        edoc.refresh_from_db()
+        self.assertFalse(edoc.signed_file)
+        self.assertEqual(edoc.status, "created")
+        for ext in ("pdf", "jpg", "jpeg"):
+            self.client.post(self.doc_url(edoc, "object_staff_doc_signed"),
+                             {"signed": SimpleUploadedFile(f"scan.{ext}", PNG)})
+            edoc.refresh_from_db()
+            self.assertTrue(edoc.signed_file.name.endswith("." + ext))
+
+    def test_status_changes_register_and_reject(self):
+        edoc = self.create()
+        url = self.doc_url(edoc, "object_staff_doc_status")
+        self.client.post(url, {"status": "signed"})  # без скана нельзя
+        edoc.refresh_from_db()
+        self.assertEqual(edoc.status, "created")
+        self.client.post(url, {"status": "rejected"})  # без причины нельзя
+        edoc.refresh_from_db()
+        self.assertEqual(edoc.status, "created")
+        self.client.post(url, {"status": "rejected", "reason": "Неверная дата"})
+        edoc.refresh_from_db()
+        self.assertEqual((edoc.status, edoc.document.status), ("rejected", "rejected"))
+        self.client.post(url, {"status": "registered"})
+        edoc.refresh_from_db()
+        self.assertEqual(edoc.status, "registered")
+        self.assertEqual(edoc.document.reg_date, date.today())
+        ev = edoc.document.events.filter(kind="status")
+        self.assertTrue(ev.filter(reason="Неверная дата", new="Отклонён").exists())
+        self.assertTrue(edoc.document.events.filter(kind="register").exists())
+        self.assertTrue(all(e.who for e in ev))
+        r = self.client.get(self.doc_url(edoc))
+        self.assertContains(r, "Неверная дата")
+        self.assertContains(r, "Зарегистрирован")
+
+    def test_same_lifecycle_for_order(self):
+        edoc = self.create("order")
+        self.assertEqual(edoc.status, "created")
+        self.client.get(self.doc_url(edoc, "object_staff_doc_track", "print"))
+        self.client.post(self.doc_url(edoc, "object_staff_doc_signed"),
+                         {"signed": SimpleUploadedFile("prikaz.pdf", b"%PDF-1.4 test")})
+        edoc.refresh_from_db()
+        self.assertEqual(edoc.status, "signed")
+        self.assertEqual(edoc.document.kind, "order")
+
+    def test_decline_names(self):
+        self.assertEqual(st.decline("Жумабаев Ерлан Серикович"), "Жумабаева Ерлана Сериковича")
+        self.assertEqual(st.decline("Ахметова Айгерим Бакытовна"), "Ахметовой Айгерим Бакытовны")
+        self.assertEqual(st.decline_short("Балтаев Нурбек Шарипжанулы"), "Балтаеву Н. Ш.")
+        self.assertEqual(st.position_dative("Генеральный директор"), "Генеральному директору")

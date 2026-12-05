@@ -449,3 +449,27 @@ a.st { text-decoration: none; }
 .st-tpl-body { font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; min-height: 460px; }
 .st-tpl-list .tags span { font-size: 12px; }
 .st-local:empty { display: none; }
+
+/* Карточка документа сотрудника: статус, исходный документ, подписанная копия, история */
+.sf { display: grid; gap: 14px; }
+.sf-head { padding: 18px; }
+.sf-title { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+.sf-title h1 { font-size: 20px; margin: 0 0 2px; }
+.sf-title > div { flex: 1; min-width: 200px; }
+.sf-st { font-size: 13px; padding: 5px 12px; }
+.sf-meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 10px 18px; margin: 14px 0 0; }
+.sf-meta dt { font-size: 12px; color: var(--muted, #6B7280); }
+.sf-meta dd { margin: 2px 0 0; font-weight: 600; }
+.sf-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+.sf-box { padding: 16px 18px; }
+.sf-box header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+.sf-box header h3 { display: inline-flex; gap: 6px; align-items: center; margin: 0; font-size: 16px; }
+.sf-acts .btn { padding-inline: 12px; }
+.sf-upload, .sf-status { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-top: 12px; }
+.sf-upload .field { display: grid; gap: 4px; flex: 1; min-width: 220px; font-size: 13px; }
+.sf-status select, .sf-status input { min-height: 40px; }
+.sf-status input { flex: 1; min-width: 200px; }
+.sf-pages { margin-top: 12px; }
+.sf-note { margin: 10px 0 0; font-weight: 600; }
+.uj-wrap { overflow-x: auto; }
+.uj-table td small.block { font-size: 11px; }

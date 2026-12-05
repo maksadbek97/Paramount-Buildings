@@ -231,7 +231,7 @@
       var close = /<\/div>\s*$/i.test(line);
       line = line.replace(/<\/div>\s*$/i, '').replace(/<\/?(?:div|p|b|strong|center|br)\b[^>]*>/gi, '').trim();
       if (!line) { if (!m && !close) out.push({gap: true}); if (close) align = null; return; }
-      var bare = line.replace(/\*\*/g, ''), upper = LETTER_RE.test(bare) && bare === bare.toUpperCase() && !/^[№\d«"]/.test(bare);
+      var bare = line.replace(/\*\*/g, ''), upper = LETTER_RE.test(bare) && bare === bare.toUpperCase() && !/^[№\d«"]/.test(bare) && !/\d/.test(bare);
       var it = {text: line, align: 'left', bold: false, indent: false, sign: false};
       if (align) { it.align = align; it.bold = align === 'center'; }
       else if (upper) { it.bold = true; it.align = /:$/.test(bare) ? 'left' : 'center'; }

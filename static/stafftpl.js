@@ -28,10 +28,11 @@
       var link = card && card.querySelector('a[href*="/template/"]');
       mine.filter(function (r) { return r.kind === kind; }).forEach(function (r) {
         var el = document.createElement('div'); el.className = 'st-doc';
-        el.innerHTML = '<span class="st-thumb st-ext">PDF</span><div class="st-doc-b"><b>' + esc(r.name) + '</b>' +
+        el.innerHTML = '<span class="st-thumb st-ext">PDF</span><div class="st-doc-b"><b>' + esc(r.name) + '</b> <span class="dst t-gray" data-sf-chip="loc:' + esc(r.id) + '">Создан</span>' +
           '<small class="muted block">от ' + esc(fdate(r.date)) + '</small>' +
           '<small class="block">Рег. № <b>' + esc(r.number || '—') + '</b> · сохранён в этом браузере (сайт по ссылке)</small>' +
-          '<div class="st-doc-a"><a class="btn-dl" href="' + esc((link ? link.getAttribute('href') : '#') + '#saved=' + r.id) + '">Открыть, скачать PDF / Word / JPEG</a>' +
+          '<div class="st-doc-a"><a class="btn-dl" href="doc/local/#id=' + esc(r.id) + '">Карточка документа: печать, подписанный скан, статус</a>' +
+          '<a class="btn-dl" href="' + esc((link ? link.getAttribute('href') : '#') + '#saved=' + r.id) + '">Открыть, скачать PDF / Word / JPEG</a>' +
           '<button type="button" class="btn-dl" data-st-del="' + esc(r.id) + '">Удалить</button></div></div>';
         box.appendChild(el);
         if (card) { card.classList.add('has'); card.classList.remove('need'); var chip = card.querySelector('.st-chip'); if (chip) { chip.className = 'st-chip ok'; chip.textContent = '✓ есть'; } }
@@ -241,10 +242,15 @@
     var rec = saved || {id: 'S' + Date.now().toString(36), kind: T.kind, created: Date.now()};
     rec.tpl = tpl.id; rec.name = tpl.name; rec.text = text.value; rec.number = number; rec.date = docDate();
     rec.sign = useSign.checked; rec.seal = useSeal.checked; rec.marks = ed.marks(); rec.author = form.elements.author ? form.elements.author.value : '';
+    // для карточки документа, Единого журнала и истории (static/staffflow.js)
+    var back0 = $('.form-actions a[href]', form);
+    rec.cardHref = back0 ? back0.href : ''; rec.empName = T.emp_name || ''; rec.objName = T.obj_name || '';
+    rec.objId = String(T.obj_id || ''); rec.kindLabel = T.label || ''; rec.journal = T.journal || ''; rec.who = T.who || '';
+    var dd = doc(); dd.marks = ed.marks(); rec.d = dd;
     if (!saved) list.push(rec);
     if (!store(x)) { toast('Не удалось сохранить: в браузере закончилось место.'); return; }
-    try { sessionStorage.setItem(TOAST, '«' + tpl.name + '» сохранён в карточке сотрудника, рег. № ' + (number || '—')); } catch (err) { /* не важно */ }
+    try { sessionStorage.setItem(TOAST, '«' + tpl.name + '» создан, рег. № ' + (number || '—') + '. Распечатайте его, получите подпись сотрудника и загрузите подписанный скан.'); } catch (err) { /* не важно */ }
     var back = $('.form-actions a[href]', form); // относительная ссылка — сайт по ссылке лежит в подпапке
-    location.href = back ? back.href : T.card;
+    location.href = (back ? back.href : T.card) + (saved ? '' : 'doc/local/#id=' + rec.id);
   });
 })();

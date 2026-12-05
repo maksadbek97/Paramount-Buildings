@@ -353,6 +353,7 @@ class SiteEmployee(models.Model):
     position = models.CharField("Должность / профессия", max_length=120, blank=True,
                                 help_text="Например: каменщик, электрик, мастер участка")
     phone = models.CharField("Телефон", max_length=30, blank=True)
+    address = models.CharField("Адрес проживания", max_length=255, blank=True)
     hired_at = models.DateField("Дата приёма", null=True, blank=True)
     salary = models.DecimalField("Оклад / ставка, ₸", max_digits=12, decimal_places=2, default=0)
     status = models.CharField("Статус", max_length=10, choices=Status.choices, default=Status.ACTIVE)
@@ -419,6 +420,15 @@ class EmployeeDocument(FileDocMixin, models.Model):
     WITH_TERM = ("med075", "diploma", "prom_safety", "fire_min", "electro", "safety")  # у документа есть срок
     GENERATED = ("order", "contract")  # можно создать прямо в карточке сотрудника на фирменном бланке
 
+    class Status(models.TextChoices):
+        CREATED = "created", "Создан"
+        AWAITING = "awaiting", "Ожидает подписи"
+        SIGNED = "signed", "Подписан и загружен"
+        REGISTERED = "registered", "Зарегистрирован"
+        REJECTED = "rejected", "Отклонён"
+
+    SIGNED_EXT = ("pdf", "jpg", "jpeg", "png")  # форматы подписанной сканированной копии
+
     employee = models.ForeignKey(SiteEmployee, verbose_name="Сотрудник", on_delete=models.CASCADE,
                                  related_name="docs")
     kind = models.CharField("Вид документа", max_length=12, choices=Kind.choices, default=Kind.OTHER)
@@ -431,6 +441,15 @@ class EmployeeDocument(FileDocMixin, models.Model):
     document = models.ForeignKey("docflow.Document", verbose_name="Документ в журнале", null=True, blank=True,
                                  on_delete=models.SET_NULL, related_name="staff_docs")
     uploaded_at = models.DateTimeField("Загружен", auto_now_add=True)
+    # Жизненный цикл документа, созданного по шаблону: создан → распечатан (ожидает подписи) → подписанный скан
+    # загружен → зарегистрирован (или отклонён). У загруженных сканов статуса нет (пусто).
+    status = models.CharField("Статус", max_length=10, choices=Status.choices, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Создал", null=True, blank=True,
+                                   on_delete=models.SET_NULL, related_name="+")
+    signed_file = models.FileField("Подписанная копия (скан)", upload_to="staff/signed/%Y/", blank=True)
+    signed_at = models.DateTimeField("Подписанная копия загружена", null=True, blank=True)
+    signed_by = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Загрузил подписанную копию", null=True,
+                                  blank=True, on_delete=models.SET_NULL, related_name="+")
 
     class Meta:
         verbose_name = "Документ сотрудника"
@@ -439,6 +458,21 @@ class EmployeeDocument(FileDocMixin, models.Model):
 
     def __str__(self):
         return self.title or self.get_kind_display()
+
+    @property
+    def tone(self):
+        return {"created": "gray", "awaiting": "warn", "signed": "blue", "registered": "ok",
+                "rejected": "bad"}.get(self.status, "gray")
+
+    @property
+    def original_file(self):
+        """Исходный электронный документ (PDF), сформированный системой. Не меняется после загрузки скана."""
+        return self.document.file if self.document_id and self.document.file else None
+
+    @property
+    def signed_ext(self):
+        n = self.signed_file.name if self.signed_file else ""
+        return n.rsplit(".", 1)[-1].lower() if "." in n else ""
 
     @property
     def extra_files(self):
@@ -527,6 +561,33 @@ HIRING_ORDER_TEMPLATE = """ПРИКАЗ
 {{ФИО_сотрудника}} ______________
 «{{дата_ознакомления}}»"""
 
+
+# Заявление о приёме на работу: печатается на чистом листе, сотрудник подписывает его собственноручно,
+# подписанный скан загружается в карточку документа. Подпись и печать компании на заявлении не ставятся.
+HIRING_APPLICATION_TEMPLATE = """Директору
+{{Должность_руководителя}}
+{{ФИО_руководителя}}
+
+от {{ФИО_сотрудника}}
+ИИН: {{ИИН_сотрудника}}
+Адрес проживания: {{Адрес_сотрудника}}
+Телефон: {{Телефон_сотрудника}}
+
+<div align="center">
+
+ЗАЯВЛЕНИЕ
+
+</div>
+
+Прошу принять меня на работу в {{Название_организации}} на должность {{Должность_сотрудника}} с {{Дата_начала_работы}} для выполнения трудовых обязанностей на строительном объекте {{Название_объекта}}, расположенном в городе {{Город}}.
+
+С условиями труда, должностными обязанностями и правилами внутреннего трудового распорядка обязуюсь ознакомиться.
+
+«{{Дата_заявления}}»
+
+Подпись: _______________
+
+{{ФИО_сотрудника}}"""
 
 class StaffTemplate(models.Model):
     """Шаблон кадрового документа (приказ о приёме, заявление, договор…): текст с полями {{так}}.

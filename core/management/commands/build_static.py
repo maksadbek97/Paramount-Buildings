@@ -85,7 +85,8 @@ def object_pages():
         for sub in ["", "edit/"] + [f"upload/{k}/" for k in EmployeeDocument.Kind.values] + \
                 [f"create/{k}/" for k in EmployeeDocument.GENERATED] + \
                 [f"template/{k}/" for k in EmployeeDocument.Kind.values] + \
-                [f"template/{t.kind}/{t.pk}/" for t in StaffTemplate.objects.filter(is_active=True)]:
+                [f"template/{t.kind}/{t.pk}/" for t in StaffTemplate.objects.filter(is_active=True)] + \
+                ["doc/local/"] + [f"doc/{pk}/" for pk in w.docs.values_list("pk", flat=True)]:
             pages[base + sub] = base + sub
     from objects.models import ObjectSafetyDoc
     for pk in ConstructionObject.objects.values_list("pk", flat=True):  # документы ОТ и ТБ объекта

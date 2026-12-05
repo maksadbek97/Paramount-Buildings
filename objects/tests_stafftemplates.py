@@ -114,9 +114,9 @@ class StaffTemplateTests(TestCase):
         r = self.client.post(self.url(), {"text": text, "number_preview": number, "doc_date": "2026-12-05",
                                           "author": self.director.pk, "stamp_form": "1", "use_sign": "1",
                                           "use_seal": "1"})
-        self.assertRedirects(r, reverse("object_staff_card", args=[self.obj.pk, self.w.pk]),
-                             fetch_redirect_response=False)
         edoc = EmployeeDocument.objects.get(employee=self.w, kind="order")
+        self.assertRedirects(r, reverse("object_staff_doc", args=[self.obj.pk, self.w.pk, edoc.pk]),
+                             fetch_redirect_response=False)
         doc = edoc.document
         self.assertEqual(doc.number, number)
         self.assertIn("Мастер участка", doc.summary)

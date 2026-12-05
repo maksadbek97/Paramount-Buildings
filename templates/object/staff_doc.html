@@ -1,0 +1,85 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}{% if d %}{{ d }}{% else %}Документ сотрудника{% endif %} · {{ w.full_name }} · Paramount Buildings{% endblock %}
+{% block content %}
+<nav class="crumbs" aria-label="Навигация"><a href="{% url 'object_detail' obj.pk %}">{{ obj.name }}</a><span>/</span><a href="{{ card }}">{{ w.full_name }}</a><span>/</span><b data-sf-crumb>{% if d %}{{ d }}{% else %}Документ{% endif %}</b></nav>
+<div class="sf" id="sfDoc"{% if DEMO %} data-demo="1"{% endif %}{% if local %} data-local="1" data-emp="{{ w.pk }}"{% elif d %} data-key="srv:{{ d.pk }}" data-status="{{ d.status }}"{% endif %} data-who="{{ me_name }}">
+<section class="card sf-head">
+  <div class="sf-title">
+    <span class="st-thumb st-ext">{% if d %}{{ d.ext|upper|default:"PDF" }}{% else %}PDF{% endif %}</span>
+    <div>
+      <h1 data-sf-name>{% if d %}{{ d }}{% else %}Документ{% endif %}</h1>
+      <div class="muted">{{ w.full_name }}{% if w.position %} · {{ w.position }}{% endif %} · объект «{{ obj.name }}»</div>
+    </div>
+    <span class="dst t-{% if d %}{{ d.tone }}{% else %}gray{% endif %} sf-st" data-sf-status>{% if d and d.status %}{{ d.get_status_display }}{% elif d %}Загружен{% else %}Создан{% endif %}</span>
+  </div>
+  <dl class="sf-meta">
+    <div><dt>Рег. номер</dt><dd><b data-sf-number>{% if doc.number %}<a href="{% url 'docflow_detail' doc.pk %}">{{ doc.number }}</a>{% else %}—{% endif %}</b></dd></div>
+    <div><dt>Идентификатор</dt><dd data-sf-uid>{% if doc %}{{ doc.uid }}{% else %}—{% endif %}</dd></div>
+    <div><dt>Дата создания</dt><dd data-sf-created>{% if doc %}{{ doc.created_at|date:"d.m.Y H:i" }}{% elif d %}{{ d.uploaded_at|date:"d.m.Y H:i" }}{% endif %}</dd></div>
+    <div><dt>Дата регистрации</dt><dd data-sf-regdate>{{ doc.reg_date|date:"d.m.Y"|default:"—" }}</dd></div>
+    <div><dt>Тип документа</dt><dd>{% if d %}{{ d.get_kind_display }}{% else %}<span data-sf-kind>—</span>{% endif %}</dd></div>
+    <div><dt>Создал</dt><dd data-sf-author>{{ created_by|default:"—" }}</dd></div>
+    <div><dt>Ответственный</dt><dd data-sf-resp>{% firstof doc.responsible.full_name doc.author.full_name "—" %}</dd></div>
+  </dl>
+  {% if d and d.status == 'rejected' %}<p class="sf-note bad-t">Документ отклонён. Причина — в истории операций.</p>{% endif %}
+</section>
+
+<div class="sf-grid">
+<section class="card sf-box">
+  <header><h3>{% icon 'file' 18 %}Исходный документ</h3><span class="muted small">сформирован системой, не изменяется</span></header>
+  <p class="muted small">Распечатайте документ и получите собственноручную подпись сотрудника. После первой печати или скачивания статус — «Ожидает подписи».</p>
+  <div class="st-doc-a sf-acts" data-sf-original>
+  {% if d and d.main_file %}{% with f=d.main_file %}
+    <a class="btn btn-ghost" href="{% if DEMO %}{{ f.url }}{% else %}{% url 'object_staff_doc_track' obj.pk w.pk d.pk 'view' %}{% endif %}" data-preview data-name="{{ d }} — {{ w.full_name }}" data-sf-track="view">{% icon 'eye' 17 %}Предварительный просмотр</a>
+    <a class="btn btn-primary" href="{% if DEMO %}{{ f.url }}{% else %}{% url 'object_staff_doc_track' obj.pk w.pk d.pk 'pdf' %}{% endif %}" download data-sf-track="pdf">{% icon 'download' 17 %}Скачать {% if d.ext == 'pdf' %}PDF{% else %}файл{% endif %}</a>
+    {% for x in d.extra_files %}<a class="btn btn-ghost" href="{% if DEMO %}{{ x.file.url }}{% else %}{% if x.label == 'Word' %}{% url 'object_staff_doc_track' obj.pk w.pk d.pk 'word' %}{% else %}{% url 'object_staff_doc_track' obj.pk w.pk d.pk 'jpeg' %}{% endif %}{% endif %}" download="{{ x.name }}" data-sf-track="{% if x.label == 'Word' %}word{% else %}jpeg{% endif %}">{% icon 'download' 17 %}{{ x.label }}</a>{% endfor %}
+    {% if d.ext == 'pdf' %}<a class="btn btn-ghost" href="{{ f.url }}" data-sf-print{% if not DEMO %} data-sf-log="{% url 'object_staff_doc_track' obj.pk w.pk d.pk 'print' %}"{% endif %} data-sf-track="print">{% icon 'print' 17 %}Печать</a>{% endif %}
+  {% endwith %}{% elif not local %}<span class="muted">Файла нет.</span>{% endif %}
+  </div>
+  {% if local %}<div class="st-pages sf-pages" id="sfPages"></div>{% endif %}
+</section>
+
+<section class="card sf-box">
+  <header><h3>{% icon 'pen' 18 %}Подписанная копия</h3><span class="muted small">скан с подписью сотрудника</span></header>
+  <div data-sf-signed>
+  {% if d.signed_file %}
+    <div class="st-doc">
+      {% if signed_images %}<a class="st-thumb" href="{{ d.signed_file.url }}" data-preview data-name="Подписанная копия — {{ d }}"><img src="{{ d.signed_file.url }}" alt="Подписанная копия" loading="lazy"></a>{% else %}<span class="st-thumb st-ext">{{ d.signed_ext|upper }}</span>{% endif %}
+      <div class="st-doc-b"><b>Подписанная копия</b>
+        <small class="muted block">Загружена {{ d.signed_at|date:"d.m.Y H:i" }}{% if signed_by %} · {{ signed_by }}{% endif %}</small>
+        <div class="st-doc-a"><a class="btn-dl" href="{{ d.signed_file.url }}" data-preview data-name="Подписанная копия — {{ d }}">{% icon 'eye' 15 %}Открыть</a><a class="btn-dl" href="{{ d.signed_file.url }}" download>{% icon 'download' 15 %}Скачать</a></div>
+      </div>
+    </div>
+  {% else %}<p class="muted">Подписанная копия ещё не загружена.</p>{% endif %}
+  </div>
+  {% if flow or local %}
+  <form method="post" enctype="multipart/form-data" class="sf-upload" data-local data-sf-upload action="{% if d %}{% url 'object_staff_doc_signed' obj.pk w.pk d.pk %}{% endif %}">{% csrf_token %}
+    <label class="field"><span>{% if d.signed_file %}Заменить скан{% else %}Скан подписанного документа{% endif %} — PDF, JPG, JPEG или PNG</span>
+      <input type="file" name="signed" accept="{{ accept }},application/pdf,image/jpeg,image/png" required></label>
+    <button class="btn btn-primary" type="submit">{% icon 'camera' 17 %}Загрузить подписанную копию</button>
+  </form>
+  {% endif %}
+</section>
+</div>
+
+{% if flow or local %}
+<section class="card sf-box">
+  <header><h3>{% icon 'flag' 18 %}Статус документа</h3></header>
+  <form method="post" class="sf-status" data-local data-sf-statusform action="{% if d %}{% url 'object_staff_doc_status' obj.pk w.pk d.pk %}{% endif %}">{% csrf_token %}
+    <select name="status" aria-label="Статус">{% for v, l in statuses %}<option value="{{ v }}"{% if d.status == v %} selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+    <input name="reason" placeholder="Причина / комментарий (для «Отклонён» — обязательно)" aria-label="Причина">
+    <button class="btn btn-ghost" type="submit">Изменить статус</button>
+  </form>
+  <p class="muted small">Создан → Ожидает подписи → Подписан и загружен → Зарегистрирован (дата регистрации — в день регистрации). Любая смена статуса сохраняется в истории.</p>
+</section>
+{% endif %}
+
+<section class="card sf-box">
+  <header><h3>{% icon 'clock' 18 %}История операций</h3></header>
+  <ul class="feed df-hist" data-sf-history>{% for e in events %}<li><span class="dot {{ e.kind }}"></span><span><b>{{ e.get_kind_display }}</b> — {{ e.text }}{% if e.old or e.new %}<em class="df-chg">{{ e.old|default:"—" }} → {{ e.new|default:"—" }}</em>{% endif %}{% if e.reason %}<em class="df-why">Причина: {{ e.reason }}</em>{% endif %}<small>{{ e.at|date:"d.m.Y H:i" }} · {{ e.who }}</small></span></li>{% empty %}<li class="muted" data-sf-empty>Событий нет</li>{% endfor %}</ul>
+</section>
+</div>
+<p class="foot-note">Документ виден в разделе <a href="{% url 'docflow_register' %}">Документы → Единый журнал</a> с текущим статусом и ссылками на исходный документ и подписанную копию.{% if DEMO %} На сайте по ссылке статус, история и загруженный скан сохраняются в этом браузере.{% endif %}</p>
+{% if local %}{% include "docflow/_blank_assets.html" %}{% endif %}
+<script src="{% asset 'staffflow.js' %}" defer></script>
+{% endblock %}

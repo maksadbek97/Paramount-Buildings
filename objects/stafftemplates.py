@@ -60,6 +60,18 @@ SPECS = {
     "название_компании": ("sign", "Компания (из настроек организации)", "company"),
     "компания": ("sign", "Компания (из настроек организации)", "company"),
     "оклад": ("employee", "Оклад", "salary"),
+    "иин_сотрудника": ("employee", "ИИН сотрудника", "text"),
+    "адрес_сотрудника": ("employee", "Адрес проживания", "text"),
+    "адрес": ("employee", "Адрес проживания", "text"),
+    "телефон_сотрудника": ("employee", "Телефон сотрудника", "text"),
+    "должность_сотрудника": ("employee", "Должность сотрудника", "text"),
+    "дата_начала_работы": ("employee", "Дата начала работы", "date"),
+    "название_организации": ("sign", "Организация (из настроек компании)", "company"),
+    "организация": ("sign", "Организация (из настроек компании)", "company"),
+    "фио_кратко": ("employee", "ФИО кратко (у подписи)", "text"),
+    "от_кого": ("employee", "От кого (ФИО в родительном падеже)", "text"),
+    "кому_должность": ("sign", "Кому: должность руководителя и компания", "text"),
+    "кому_фио": ("sign", "Кому: ФИО руководителя (кому?)", "text"),
 }
 SALARY_TEXT = "согласно штатному расписанию"
 
@@ -95,6 +107,102 @@ def short_name(full_name):
     return p[0] + (" " + " ".join(x[0] + "." for x in p[1:3]) if len(p) > 1 else "") if p else ""
 
 
+FEMALE_TAILS = ("вна", "кызы", "қызы", "гызы")
+
+
+def _is_female(parts):
+    mid = parts[2].lower() if len(parts) > 2 else ""
+    last = parts[0].lower() if parts else ""
+    return mid.endswith(FEMALE_TAILS) or (not mid and last.endswith(("ова", "ева", "ина", "ына", "ская")))
+
+
+def _surname(word, female, case):
+    """Фамилия в родительном (gen) или дательном (dat) падеже: Балтаев -> Балтаева / Балтаеву,
+    Ахметова -> Ахметовой. Непонятные окончания не склоняем — поле всегда можно поправить."""
+    w = word.lower()
+    if female:
+        if w.endswith(("ова", "ева", "ина", "ына")):
+            return word[:-1] + "ой"
+        if w.endswith("ская"):
+            return word[:-2] + ("ой" if case == "gen" else "ой")
+        return word
+    if w.endswith(("ов", "ев", "ёв", "ин", "ын")):
+        return word + ("а" if case == "gen" else "у")
+    if w.endswith("ский"):
+        return word[:-2] + ("ого" if case == "gen" else "ому")
+    return word
+
+
+def _first(word, female, case):
+    w = word.lower()
+    if female:
+        if w.endswith("ия"):
+            return word[:-1] + "и"
+        if w.endswith("я"):
+            return word[:-1] + ("и" if case == "gen" else "е")
+        if w.endswith("а"):
+            return word[:-1] + (("и" if w[-2:-1] in "гкхжчшщ" else "ы") if case == "gen" else "е")
+        return word
+    if w.endswith("й"):
+        return word[:-1] + ("я" if case == "gen" else "ю")
+    if w.endswith("ь"):
+        return word[:-1] + ("я" if case == "gen" else "ю")
+    if w.endswith(("а", "я")):
+        return word[:-1] + (("и" if w[-2:-1] in "гкхжчшщя" else "ы") if case == "gen" else "е")
+    if w[-1:] in "бвгджзклмнпрстфхцчшщ":
+        return word + ("а" if case == "gen" else "у")
+    return word
+
+
+def _middle(word, female, case):
+    w = word.lower()
+    if w.endswith(("улы", "ұлы", "кызы", "қызы", "оглы", "гызы")):
+        return word
+    if female and w.endswith("вна"):
+        return word[:-1] + ("ы" if case == "gen" else "е")
+    if not female and w.endswith("ич"):
+        return word + ("а" if case == "gen" else "у")
+    return word
+
+
+def decline(full_name, case="gen"):
+    """ФИО в родительном (от кого?) или дательном (кому?) падеже — для шапки заявления."""
+    p = str(full_name or "").split()
+    if not p:
+        return ""
+    female = _is_female(p)
+    out = [_surname(p[0], female, case)]
+    if len(p) > 1:
+        out.append(_first(p[1], female, case))
+    if len(p) > 2:
+        out.append(_middle(p[2], female, case))
+    return " ".join(out + p[3:])
+
+
+def decline_short(full_name, case="dat"):
+    """Балтаев Нурбек Шарипжанулы -> Балтаеву Н. Ш."""
+    p = str(full_name or "").split()
+    if not p:
+        return ""
+    return _surname(p[0], _is_female(p), case) + (" " + " ".join(x[0] + "." for x in p[1:3]) if len(p) > 1 else "")
+
+
+def position_dative(position):
+    """Директор -> Директору, Генеральный директор -> Генеральному директору."""
+    out = []
+    for word in str(position or "").split():
+        w = word.lower()
+        if w.endswith(("ый", "ой")):
+            out.append(word[:-2] + "ому")
+        elif w.endswith("ий"):
+            out.append(word[:-2] + ("ому" if w[-3:-2] in "гкх" else "ему"))
+        elif w[-1:] in "бвгджзклмнпрстфхцчшщ":
+            out.append(word + "у")
+        else:
+            out.append(word)
+    return " ".join(out)
+
+
 def fmt_date(value):
     """2026-12-05 / date -> 05.12.2026."""
     if isinstance(value, date):
@@ -121,6 +229,14 @@ def defaults(employee, company, number=""):
         "фио_директора": short_name(director.full_name) if director else "",
         "фио_руководителя": short_name(director.full_name) if director else "",
         "company": company.name if company else "", "salary": SALARY_TEXT, "date": today,
+        "иин_сотрудника": employee.iin, "телефон_сотрудника": employee.phone,
+        "адрес_сотрудника": getattr(employee, "address", ""), "адрес": getattr(employee, "address", ""),
+        "должность_сотрудника": employee.position, "дата_начала_работы": hired,
+        "фио_кратко": short_name(employee.full_name), "от_кого": decline(employee.full_name, "gen"),
+        "кому_должность": " ".join(x for x in (
+            position_dative(director.position.name if director and director.position else "Директор"),
+            company.name if company else "") if x),
+        "кому_фио": decline_short(director.full_name, "dat") if director else "",
     }
 
 
@@ -185,7 +301,7 @@ LONG = 70  # строка длиннее — абзац по ширине с к�
 def parse(text):
     """Строки документа: [{"text", "align": left|center|right|both, "bold", "indent", "sign"}] или {"gap": True}.
     - текст между <div align="center"> и </div> — по центру, жирным;
-    - строка из заглавных букв (не номер и не дата) — жирным; по центру, если не кончается двоеточием;
+    - строка из заглавных букв (без цифр: не номер, не дата, не «ИИН: 123…») — жирным; по центру, если не кончается двоеточием;
     - «1. …» и длинные строки — по ширине с красной строкой; остальные — по левому краю;
     - пустая строка — отступ; **так** — жирным; первая строка с __________ (10 и больше) — место подписи и печати."""
     out, align, signed = [], None, False
@@ -204,7 +320,8 @@ def parse(text):
                 align = None
             continue
         bare = line.replace("**", "")
-        upper = bool(LETTER.search(bare)) and bare == bare.upper() and not re.match(r"^[№\d«\"]", bare)
+        upper = bool(LETTER.search(bare)) and bare == bare.upper() and not re.match(r"^[№\d«\"]", bare) \
+            and not re.search(r"\d", bare)
         item = {"text": line, "align": "left", "bold": False, "indent": False, "sign": False}
         if align:
             item.update(align=align, bold=align == "center")
