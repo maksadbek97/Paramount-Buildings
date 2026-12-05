@@ -83,11 +83,19 @@
     return loaded(el);
   }
   // Центр и наибольший размер образцов на листе — как SEAL_BOX / SIGN_BOX в pdf.py
-  var PLACES = {seal: [M + 330, 10, 250, 250], sign: [W - M - 445, 0, 300, 130]};
-  function fit(el, key) {
-    var b = PLACES[key], k = Math.min(b[2] / el.naturalWidth, b[3] / el.naturalHeight);
+  var PLACES = {seal: [M + 330, 10, 250, 250], sign: [W - M - 445, -10, 300, 200]};
+  // Место, куда образец перетащили в предпросмотре: [x, y, ширина, высота] в точках листа (как mark_box в pdf.py)
+  function markBox(doc, key) {
+    var b = doc.marks && doc.marks[key];
+    if (!b || b.length !== 4 || b.some(function (v) { return typeof v !== 'number' || !isFinite(v); })) return null;
+    return b[2] >= 10 && b[3] >= 10 ? b : null;
+  }
+  // Где стоит образец: {x, dy, w, h, page}; page — dy отсчитан от верха листа, иначе от строки подписи
+  function fit(el, key, doc) {
+    var m = doc && markBox(doc, key), b = m ? [m[0] + m[2] / 2, m[1] + m[3] / 2, m[2], m[3]] : PLACES[key];
+    var k = Math.min(b[2] / el.naturalWidth, b[3] / el.naturalHeight);
     var w = el.naturalWidth * k, h = el.naturalHeight * k;
-    return {x: b[0] - w / 2, dy: b[1] - h / 2, w: w, h: h};
+    return {x: b[0] - w / 2, dy: b[1] - h / 2, w: w, h: h, page: !!m};
   }
   function fontsReady() { return document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(); }
 
@@ -159,14 +167,15 @@
     ctx.restore(); ctx.textBaseline = 'top';
   }
   function signAndSeal(ctx, d, y, doc) {
-    if (doc.seal) {
-      if (doc._sealImg) { var f = fit(doc._sealImg, 'seal'); ctx.drawImage(doc._sealImg, f.x, y + f.dy, f.w, f.h); }
-      else seal(ctx, M + 330, y + 10, d);
-    }
-    if (doc.sign) {
-      if (doc._signImg) { var g = fit(doc._signImg, 'sign'); ctx.drawImage(doc._signImg, g.x, y + g.dy, g.w, g.h); }
-      else signature(ctx, W - M - 560, y + 6);
-    }
+    doc._boxes = {};
+    [['seal', doc._sealImg], ['sign', doc._signImg]].forEach(function (m) {
+      var key = m[0], el = m[1];
+      if (!doc[key]) return;
+      if (!el) { if (key === 'seal') seal(ctx, M + 330, y + 10, d); else signature(ctx, W - M - 560, y + 6); return; }
+      var f = fit(el, key, doc), top = f.page ? f.dy : y + f.dy;
+      doc._boxes[key] = {x: f.x, y: top, w: f.w, h: f.h, src: el.src};
+      if (!doc.liveMarks) ctx.drawImage(el, f.x, top, f.w, f.h); // в редакторе образцы лежат поверх листа отдельно
+    });
   }
   function blankNo(ctx, doc) { if (doc.blankNumber) text(ctx, doc.blankNumber, W - M, H - 112, PT, false, 'right'); }
   function note(ctx, on) { if (on) text(ctx, 'Изображение подписи и печати не является ЭЦП', W - M, H - 66, PT, false, 'right', GRAY); }
@@ -281,10 +290,10 @@
   }
   function numberDate(doc) { return p(['№ ' + (doc.number || '___________________'), doc.date ? dateWords(doc.date) : '«___» ___________ 20__ г.']); }
   var EMU = 6096;
-  function anchor(key, rid, el, n) {
-    var f = fit(el, key), x = Math.round(f.x * EMU), y = Math.round(f.dy * EMU), w = Math.round(f.w * EMU), h = Math.round(f.h * EMU);
+  function anchor(key, rid, el, n, doc) {
+    var f = fit(el, key, doc), x = Math.round(f.x * EMU), y = Math.round(f.dy * EMU), w = Math.round(f.w * EMU), h = Math.round(f.h * EMU);
     return '<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" relativeHeight="' + (251700000 + n) + '" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">' +
-      '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>' + x + '</wp:posOffset></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>' + y + '</wp:posOffset></wp:positionV>' +
+      '<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>' + x + '</wp:posOffset></wp:positionH><wp:positionV relativeFrom="' + (f.page ? 'page' : 'paragraph') + '"><wp:posOffset>' + y + '</wp:posOffset></wp:positionV>' +
       '<wp:extent cx="' + w + '" cy="' + h + '"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/><wp:docPr id="' + (9100 + n) + '" name="pb-' + key + '"/><wp:cNvGraphicFramePr/>' +
       '<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">' +
       '<pic:nvPicPr><pic:cNvPr id="' + (9100 + n) + '" name="pb-' + key + '.png"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="' + rid + '"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>' +
@@ -359,7 +368,7 @@
           var key = m[0], rid = 'rIdPb' + key[0].toUpperCase() + key.slice(1), target = 'media/pb-' + key + '.png';
           rels = rels.replace('</Relationships>', '<Relationship Id="' + rid + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="' + target + '"/></Relationships>');
           zip.file('word/' + target, m[2]);
-          marks += anchor(key, rid, m[1], n);
+          marks += anchor(key, rid, m[1], n, doc);
         });
         if (imgs.length && types.indexOf('Extension="png"') < 0) {
           var i = types.indexOf('>', types.indexOf('<Types')) + 1;
@@ -379,7 +388,86 @@
       });
   }
 
-  window.PBBlank = {draw: draw, pdfBlob: pdfBlob, docxBlob: docxBlob, data: data, shortName: shortName,
+  /* ---------- Предпросмотр: печать и подпись можно перетащить и изменить размер ---------- */
+  // paper — блок листа (.df-a4), canvas — холст в нём, getDoc() — документ из формы, input — скрытое поле marks.
+  // Выбранные места уходят в doc.marks: по ним рисуются PDF и Word в браузере и на сервере.
+  function editor(paper, canvas, getDoc, input, onChange) {
+    var marks = {}, layer = document.createElement('div'), last = null, busy = null, again = false;
+    try { marks = JSON.parse(input && input.value || '{}') || {}; } catch (e) { marks = {}; }
+    layer.className = 'pb-marks'; paper.appendChild(layer); paper.classList.add('pb-editable');
+    var NAMES = {seal: 'Печать', sign: 'Подпись'};
+    function save() { if (input) input.value = Object.keys(marks).length ? JSON.stringify(marks) : ''; if (onChange) onChange(marks); }
+    function pos(el, b) {
+      el.style.left = (b.x / W * 100) + '%'; el.style.top = (b.y / H * 100) + '%';
+      el.style.width = (b.w / W * 100) + '%'; el.style.height = (b.h / H * 100) + '%';
+    }
+    function commit(key, b) {
+      marks[key] = [b.x, b.y, b.w, b.h].map(function (v) { return Math.round(v * 10) / 10; });
+      if (last) last.marks = marks;
+      save();
+    }
+    function make(key) {
+      var el = document.createElement('div'), im = document.createElement('img'), h = document.createElement('span');
+      el.className = 'pb-mark pb-mark-' + key; el.dataset.key = key; el.tabIndex = 0;
+      el.title = NAMES[key] + ': перетащите, уголок — размер, стрелки — сдвиг';
+      el.setAttribute('role', 'button'); el.setAttribute('aria-label', NAMES[key] + ' — перетащите в нужное место');
+      im.alt = ''; im.draggable = false; h.className = 'pb-mark-h'; h.setAttribute('aria-hidden', 'true');
+      el.appendChild(im); el.appendChild(h); layer.appendChild(el);
+      el.addEventListener('pointerdown', function (e) {
+        if (e.button > 0) return;
+        e.preventDefault(); el.focus(); el.setPointerCapture(e.pointerId); el.classList.add('on');
+        var b0 = Object.assign({}, last._boxes[key]), k = W / paper.getBoundingClientRect().width;
+        var resize = e.target === h, sx = e.clientX, sy = e.clientY, b = b0;
+        function move(ev) {
+          var dx = (ev.clientX - sx) * k, dy = (ev.clientY - sy) * k;
+          if (resize) { var w = Math.max(40, Math.min(W, b0.w + Math.max(dx, dy * b0.w / b0.h))); b = {x: b0.x, y: b0.y, w: w, h: w * b0.h / b0.w}; }
+          else b = {x: Math.max(-b0.w / 2, Math.min(W - b0.w / 2, b0.x + dx)), y: Math.max(-b0.h / 2, Math.min(H - b0.h / 2, b0.y + dy)), w: b0.w, h: b0.h};
+          last._boxes[key] = Object.assign(last._boxes[key], b); pos(el, b);
+        }
+        function up() {
+          el.removeEventListener('pointermove', move); el.removeEventListener('pointerup', up); el.removeEventListener('pointercancel', up);
+          el.classList.remove('on');
+          if (b !== b0) commit(key, b);
+        }
+        el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+      });
+      el.addEventListener('keydown', function (e) {
+        var step = e.shiftKey ? 20 : 5, d = {ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step]}[e.key];
+        var b = last && last._boxes[key];
+        if (!b) return;
+        if (e.key === '+' || e.key === '=' || e.key === '-') { var w = Math.max(40, b.w * (e.key === '-' ? .92 : 1.08)); b.h = w * b.h / b.w; b.w = w; }
+        else if (d) { b.x += d[0]; b.y += d[1]; } else return;
+        e.preventDefault(); pos(el, b); commit(key, b);
+      });
+      return el;
+    }
+    function place(doc) {
+      ['seal', 'sign'].forEach(function (key) {
+        var b = doc._boxes && doc._boxes[key], el = layer.querySelector('[data-key="' + key + '"]');
+        if (!b) { if (el) el.hidden = true; return; }
+        el = el || make(key); el.hidden = false;
+        var im = el.firstChild; if (im.getAttribute('src') !== b.src) im.src = b.src;
+        pos(el, b);
+      });
+    }
+    function redraw() { // без гонок: пока рисуем, новые вызовы складываем в один
+      if (busy) { again = true; return busy; }
+      var doc = getDoc(); doc.marks = marks; doc.liveMarks = true;
+      busy = draw(canvas, doc, 1).then(function () {
+        last = doc; place(doc); busy = null;
+        if (again) { again = false; return redraw(); }
+        return doc;
+      });
+      return busy;
+    }
+    return {
+      redraw: redraw,
+      marks: function () { return JSON.parse(JSON.stringify(marks)); },
+      reset: function () { marks = {}; save(); return redraw(); }
+    };
+  }
+
+  window.PBBlank = {draw: draw, editor: editor, pdfBlob: pdfBlob, docxBlob: docxBlob, data: data, shortName: shortName,
                     orderText: orderText, dateWords: dateWords};
 
   /* ---------- Новый приказ: предпросмотр и скачивание того приказа, что заполнен в форме ---------- */
@@ -388,29 +476,57 @@
   var box = document.getElementById('pbOrder'), canvas = document.getElementById('pbOrderCanvas');
   var urls = [];
   function field(n) { var el = form.elements[n]; return el ? el.value : ''; }
+  // Подпись и печать приказа: галочки и места из предпросмотра уходят в форму скрытыми полями
+  var useSign = document.getElementById('pbUseSign'), useSeal = document.getElementById('pbUseSeal');
+  function hidden(name, value) {
+    var el = form.querySelector('input[type=hidden][name="' + name + '"]');
+    if (!el) { el = document.createElement('input'); el.type = 'hidden'; el.name = name; form.appendChild(el); }
+    if (value !== undefined) el.value = value;
+    return el;
+  }
+  function syncStamp() {
+    hidden('stamp_form', '1');
+    hidden('use_sign', useSign && useSign.checked ? '1' : '');
+    hidden('use_seal', useSeal && useSeal.checked ? '1' : '');
+  }
   function orderDoc() {
     var d = data(), t = orderText(field('summary')), s = d.signers && d.signers[field('signer')] || d.director || ['Директор', ''];
     var iso = field('doc_date'), dt = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('.') : iso;
     return {kind: 'order', number: d.number || '', blankNumber: d.blank_number || '', date: dt, title: field('title').trim(),
-            basis: t.basis, points: t.points, signerPos: s[0], signerName: s[1]};
+            basis: t.basis, points: t.points, signerPos: s[0], signerName: s[1],
+            sign: !useSign || useSign.checked, seal: !useSeal || useSeal.checked,
+            signerId: field('signer') || d.director_id || ''};
   }
   function link(id, blob, name) {
     var a = document.getElementById(id); if (!a) return;
     var u = URL.createObjectURL(blob); urls.push(u);
     a.href = u; if (name) a.setAttribute('download', name);
   }
-  function show() {
-    var doc = orderDoc(), err = document.getElementById('pbOrderErr');
-    if (!doc.title) { err.hidden = false; err.textContent = 'Заполните «Название / тема» — оно попадёт в приказ.'; box.hidden = false; box.scrollIntoView({behavior: 'smooth'}); return; }
-    err.hidden = true; box.hidden = false;
+  var ed = editor(canvas.parentNode, canvas, orderDoc, hidden('marks'), function () { files(); });
+  var filesTimer = 0;
+  function files() { clearTimeout(filesTimer); filesTimer = setTimeout(build, 250); }
+  function build() {
+    var doc = orderDoc(); doc.marks = ed.marks();
+    if (!doc.title) return;
     ['pbOrderPdf', 'pbOrderDocx', 'pbOrderPrint'].forEach(function (id) { var a = document.getElementById(id); a.removeAttribute('href'); a.hidden = false; });
     urls.forEach(function (u) { URL.revokeObjectURL(u); }); urls = [];
     var name = ('Приказ — ' + doc.title.slice(0, 60)).replace(/[\\/:*?"<>|]+/g, ' ');
-    draw(canvas, doc, 1).then(function () { box.scrollIntoView({behavior: 'smooth', block: 'start'}); });
     pdfBlob(doc).then(function (b) { link('pbOrderPdf', b, name + '.pdf'); link('pbOrderPrint', b); });
     docxBlob(doc, (document.getElementById('pbAssets') || {getAttribute: function () { return ''; }}).getAttribute('data-docx-src')).then(function (b) { link('pbOrderDocx', b, name + '.docx'); })
       .catch(function (e) { var a = document.getElementById('pbOrderDocx'); if (a) a.hidden = true; });
   }
+  function show() {
+    var doc = orderDoc(), err = document.getElementById('pbOrderErr');
+    if (!doc.title) { err.hidden = false; err.textContent = 'Заполните «Название / тема» — оно попадёт в приказ.'; box.hidden = false; box.scrollIntoView({behavior: 'smooth'}); return; }
+    err.hidden = true; box.hidden = false;
+    ed.redraw().then(function () { box.scrollIntoView({behavior: 'smooth', block: 'start'}); });
+    build();
+  }
+  syncStamp();
+  [useSign, useSeal].forEach(function (c) { if (c) c.addEventListener('change', function () { syncStamp(); if (!box.hidden) { ed.redraw(); files(); } }); });
+  var reset = document.getElementById('pbOrderReset');
+  if (reset) reset.addEventListener('click', function () { ed.reset(); });
+  form.addEventListener('input', function () { if (!box.hidden) { ed.redraw(); files(); } });
   var pv = document.getElementById('pbOrderPreview');
   if (pv) pv.addEventListener('click', show);
   form.addEventListener('submit', function (e) {

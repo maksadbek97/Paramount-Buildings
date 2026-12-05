@@ -445,3 +445,18 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-weight: 700;
   .form-card.wide .form-actions #pbOrderPreview { flex: 0 0 52px; padding: 0; font-size: 0; gap: 0; }
 }
 .df-gnav[hidden], .df-success[hidden] { display: none; }
+
+/* Печать и подпись в предпросмотре: перетащить и изменить размер (static/blank.js, editor) */
+.pb-marks { position: absolute; inset: 0; pointer-events: none; }
+.pb-mark { position: absolute; pointer-events: auto; cursor: grab; touch-action: none; outline: 1px dashed transparent; border-radius: 4px; transition: outline-color .15s; }
+.pb-mark img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; user-select: none; -webkit-user-drag: none; }
+.pb-editable:hover .pb-mark, .pb-mark:focus-visible, .pb-mark.on { outline-color: rgba(36,74,170,.7); }
+.pb-mark.on { cursor: grabbing; }
+.pb-mark-h { position: absolute; right: -7px; bottom: -7px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid #244AAA; cursor: nwse-resize; opacity: 0; transition: opacity .15s; }
+.pb-editable:hover .pb-mark-h, .pb-mark:focus-visible .pb-mark-h, .pb-mark.on .pb-mark-h { opacity: 1; }
+@media (hover: none) { .pb-mark { outline-color: rgba(36,74,170,.45); } .pb-mark-h { opacity: 1; width: 22px; height: 22px; right: -11px; bottom: -11px; } }
+.pb-stampbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin: 10px 0 14px; }
+.pb-stampbar small { flex-basis: 100%; }
+.pb-chk { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; cursor: pointer; }
+.df-qedit { margin-top: 16px; }
+.df-qedit summary { cursor: pointer; font-weight: 700; margin-bottom: 10px; }

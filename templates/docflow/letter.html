@@ -4,7 +4,7 @@
 <div class="crumbs"><a href="{% url 'docflow_home' %}">Документы</a><span>/</span><a href="{% url 'docflow_letters_out' %}">Исходящие</a><span>/</span><b>Письмо на бланке</b></div>
 <div class="dh"><div class="dh-title"><h1>Письмо на фирменном бланке</h1><div class="sub">Заполните шаги — система сама поставит номер, дату, подпись и печать, сформирует PDF и внесёт письмо в журнал исходящих</div></div></div>
 
-<form method="post" class="df-gen" id="dfGen" enctype="multipart/form-data" novalidate data-local{% if DEMO %} data-demo="1"{% endif %}>{% csrf_token %}
+<form method="post" class="df-gen" id="dfGen" enctype="multipart/form-data" novalidate data-local{% if DEMO %} data-demo="1"{% endif %}>{% csrf_token %}<input type="hidden" name="marks" id="gMarks" value="{{ post.marks|default:'' }}">
 <ol class="df-gsteps" id="gSteps">
   <li class="on" data-go="1"><span>1</span><b>Бланк</b></li><li data-go="2"><span>2</span><b>Адресат</b></li><li data-go="3"><span>3</span><b>Текст</b></li><li data-go="4"><span>4</span><b>Приложения</b></li><li data-go="5"><span>5</span><b>Подпись и печать</b></li><li data-go="6"><span>6</span><b>Предпросмотр</b></li><li data-go="7"><span>7</span><b>Регистрация</b></li>
 </ol>
@@ -69,8 +69,22 @@
 
     <fieldset data-step="6" hidden>
       <legend>Шаг 6. Предпросмотр</legend>
-      <p class="muted">Так письмо будет выглядеть в PDF. Можно вернуться на любой шаг и поправить.</p>
+      <p class="muted">Так письмо будет выглядеть в PDF. Печать и подпись можно перетащить на листе мышью или пальцем, потянуть за уголок — изменить размер. Текст можно поправить прямо здесь.</p>
+      <div class="pb-stampbar">
+        <label class="pb-chk"><input type="checkbox" id="gUseSign"> {% icon 'pen' 18 %}Подпись</label>
+        <label class="pb-chk"><input type="checkbox" id="gUseSeal"> {% icon 'stamp' 18 %}Печать</label>
+        <button type="button" class="btn btn-ghost" id="gMarksReset">Вернуть на место</button>
+      </div>
       <div class="df-pvslot" id="gPvSlot"></div>
+      <details class="df-qedit" open>
+        <summary>Править текст</summary>
+        <div class="fgrid">
+          <div class="field wide"><label for="gQTo">Адресат</label><input id="gQTo" data-mirror="addressee"></div>
+          <div class="field wide"><label for="gQSubj">Тема</label><input id="gQSubj" data-mirror="subject"></div>
+          <div class="field wide"><label for="gQBody">Текст</label><textarea id="gQBody" rows="8" data-mirror="body"></textarea></div>
+          <div class="field wide"><label for="gQAtt">Приложения</label><textarea id="gQAtt" rows="2" data-mirror="attachments"></textarea></div>
+        </div>
+      </details>
     </fieldset>
 
     <fieldset data-step="7" hidden>

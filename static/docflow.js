@@ -223,14 +223,36 @@
       executor: d.executor || '', executorPhone: d.executor_phone || '', blankNumber: d.blank_number || '',
       signerId: o ? o.value : '', sealId: sealSel ? sealSel.value : ''};
   }
-  var drawing = 0;
+  var drawing = 0, ed = null;
   function render() {
     var s = $('#gSigner'), o = s && s.options[s.selectedIndex];
     if (o) $('#gSignImg').value = o.dataset.name + ' — утверждённый образ';
     $('#gSealBox').style.display = val('sign_mode') === 'none' ? 'none' : '';
+    var mode = val('sign_mode'); // галочки в предпросмотре повторяют ответ на шаге 5
+    $('#gUseSign').checked = mode === 'sign' || mode === 'both'; $('#gUseSeal').checked = mode === 'seal' || mode === 'both';
     if (drawing || !window.PBBlank) return;
-    drawing = requestAnimationFrame(function () { drawing = 0; window.PBBlank.draw($('#gCanvas'), letterDoc(), 1); });
+    // Печать и подпись на листе можно перетащить и изменить размер — места уходят в поле marks
+    if (!ed) ed = window.PBBlank.editor(paper, $('#gCanvas'), letterDoc, $('#gMarks'));
+    drawing = requestAnimationFrame(function () { drawing = 0; ed.redraw(); });
   }
+  function stampToggle() { // галочка «Подпись» / «Печать» в предпросмотре -> ответ на шаге 5
+    var sign = $('#gUseSign').checked, seal = $('#gUseSeal').checked;
+    var want = sign && seal ? 'both' : sign ? 'sign' : seal ? 'seal' : 'none';
+    var r = $('input[name=sign_mode][value="' + want + '"]', gen);
+    if (r && !r.disabled) { r.checked = true; err.hidden = true; }
+    else { err.textContent = 'Правило бланка не разрешает менять подпись и печать.'; err.hidden = false; }
+    render();
+  }
+  ['#gUseSign', '#gUseSeal'].forEach(function (id) { var c = $(id);
+    c.addEventListener('input', function (e) { e.stopPropagation(); });
+    c.addEventListener('change', function (e) { e.stopPropagation(); stampToggle(); });
+  });
+  $('#gMarksReset').addEventListener('click', function () { if (ed) ed.reset(); });
+  // «Править текст» в предпросмотре — те же поля, что на шагах 2–4
+  $$('[data-mirror]', gen).forEach(function (m) {
+    m.addEventListener('input', function () { gen.elements[m.dataset.mirror].value = m.value; });
+  });
+  function mirror() { $$('[data-mirror]', gen).forEach(function (m) { m.value = gen.elements[m.dataset.mirror].value; }); }
   function rule() {
     var t = tpl(), r = t ? t.dataset.rule : 'ask', box = $('#gRule');
     var radios = $$('input[name=sign_mode]', gen);
@@ -259,7 +281,7 @@
     $('#gPrev').style.visibility = n === 1 ? 'hidden' : '';
     $('#gNext').hidden = n === last;
     $('.df-gwrap').classList.toggle('pv', n === 6);
-    if (n === 6) slot.appendChild(home); else if (home.parentNode !== $('.df-gside')) $('.df-gside').appendChild(home);
+    if (n === 6) { mirror(); slot.appendChild(home); } else if (home.parentNode !== $('.df-gside')) $('.df-gside').appendChild(home);
     if (n === 7) {
       var t = tpl(), mode = val('sign_mode'), s = $('#gSigner'), labels = {both: 'подпись и печать', sign: 'только подпись', seal: 'только печать', none: 'без подписи и печати'};
       $('#gCheck').innerHTML = [['Бланк', t ? t.dataset.name : '—'], ['Адресат', val('addressee')], ['Тема', val('subject')],
@@ -316,6 +338,7 @@
       e.preventDefault();
       // Демо без сервера: PDF и Word собираем в браузере из того, что введено, на выбранном бланке
       var doc = letterDoc(), t = tpl(), num = doc.number || 'b-n';
+      if (ed) doc.marks = ed.marks();
       ['#gPdf', '#gDocx', '#gPrint'].forEach(function (id) { var a = $(id); a.removeAttribute('href'); a.hidden = false; });
       window.PBBlank.pdfBlob(doc).then(function (b) {
         var u = URL.createObjectURL(b); $('#gPdf').href = u; $('#gPrint').href = u;

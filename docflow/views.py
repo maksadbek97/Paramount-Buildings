@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import date, timedelta
 
@@ -7,6 +8,7 @@ from django.core.files.base import ContentFile
 from django.db.models import Count, Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
@@ -404,6 +406,8 @@ def new(request, kind):
     def done(doc):
         services.log(doc, "create", f"Создан: {doc.get_kind_display()}", request.user)
         if kind == "order":  # каждый приказ сразу получает номер по журналу приказов
+            doc.stamp = stamp_from_post(request.POST)  # подпись и печать: что ставить при подписании и где
+            doc.save(update_fields=["stamp"])
             services.register(doc, request.user)
         blank = order_blank() if kind == "order" and not doc.file else None
         if blank:
@@ -591,6 +595,21 @@ def order_signer(signer):
     return position, initials
 
 
+def stamp_from_post(post, sign_default=True, seal_default=True):
+    """Подпись и печать из формы: что ставить и где (поле marks — JSON из предпросмотра, static/blank.js)."""
+    try:
+        raw = json.loads(post.get("marks") or "{}")
+    except ValueError:
+        raw = {}
+    boxes = {k: [round(float(v), 1) for v in pdf.mark_box(raw, k)] for k in ("seal", "sign")
+             if pdf.mark_box(raw, k)} if isinstance(raw, dict) else {}
+    explicit = "stamp_form" in post  # форма с галочками: нет галочки — значит «не ставить»
+
+    def flag(name, default):
+        return post.get(name, "" if explicit else ("1" if default else "")) not in ("", "0", "off", "false")
+    return {"sign": flag("use_sign", sign_default), "seal": flag("use_seal", seal_default), "boxes": boxes}
+
+
 def blank_data(company, kind, user=None):
     """Данные для предпросмотра, PDF и DOCX в браузере (static/blank.js): шапка бланка, файл бланка,
     исполнитель и подписанты. Браузер собирает документ из того, что ввёл человек, — без сервера."""
@@ -599,18 +618,23 @@ def blank_data(company, kind, user=None):
             "bin": company.bin or "", "executor": short_name(me), "executor_phone": (me.phone if me else "") or "",
             "blank_number": services.blank_journal().example}  # предварительно: номер расходуется при создании
     # Образцы подписи и печати (PNG) — их ставит на бланк и браузер (предпросмотр, PDF, Word)
-    data["sign_images"] = [[str(s.owner_id), s.image.url] for s in Seal.objects.filter(
-        kind="signature", is_active=True, owner__isnull=False).exclude(image="").order_by("image_updated_at", "id")]
+    # Нет загруженного образца — утверждённые файлы компании из static/img/blank (печать и подпись директора)
+    signs = {str(e.pk): static("img/blank/" + services.bundled_sign_file(e))
+             for e in Employee.objects.filter(is_active=True) if services.bundled_sign_file(e)}
+    signs.update({str(s.owner_id): s.image.url for s in Seal.objects.filter(
+        kind="signature", is_active=True, owner__isnull=False).exclude(image="").order_by("image_updated_at", "id")})
+    data["sign_images"] = [[k, v] for k, v in signs.items()]
     main_seal = services.seal_sample()
     data["seal_images"] = [[str(s.pk), s.image.url] for s in Seal.objects.filter(kind="seal", is_active=True)
                            .exclude(image="")]
-    data["seal_default"] = main_seal.image.url if main_seal else ""
+    data["seal_default"] = main_seal.image.url if main_seal else static("img/blank/" + services.BUNDLED_SEAL)
     if kind == "order":
         j = Journal.objects.filter(kind="order", is_active=True).first()
         data["number"] = j.example_for(CaseFile.default_for("order")) if j else ""
         tpl = order_blank()
         data["docx"] = tpl.file.url if tpl and tpl.file and tpl.is_docx else ""
         data["director"] = order_signer(company.director)
+        data["director_id"] = str(company.director_id or "")
         data["signers"] = {str(e.pk): order_signer(e) for e in Employee.objects.filter(is_active=True)
                            .select_related("position")}
     return data
@@ -624,12 +648,19 @@ def build_order_files(doc, template, author=None, user=None):
     dt = f"{doc.doc_date:%d.%m.%Y}" if doc.doc_date else ""
     services.assign_blank_number(doc, user)
     # Подпись и печать ставятся, когда приказ подписан: образцы (PNG) из «Образцов подписи и печати»
+    # (или утверждённые файлы компании) — то, что выбрали при создании, и там, куда поставили в предпросмотре
     signed = doc.approvals.filter(role="signer", decision="signed").exists()
-    sign_s = services.signature_sample(doc.signer or company.director) if signed else None
-    seal_s = services.seal_sample() if signed else None
-    sign_png, seal_png = services.png_bytes(sign_s), services.png_bytes(seal_s)
-    content = pdf.order_pdf(company, doc.number, dt, doc.title, basis, points, position, initials, sign=signed,
-                            seal=signed, sign_img=sign_png, seal_img=seal_png, blank_number=doc.blank_number)
+    stamp = doc.stamp or {}
+    use_sign, use_seal = signed and stamp.get("sign", True), signed and stamp.get("seal", True)
+    signer = doc.signer or company.director
+    sign_s = services.signature_sample(signer) if use_sign else None
+    seal_s = services.seal_sample() if use_seal else None
+    sign_png = services.sign_png(signer, sign_s) if use_sign else None
+    seal_png = services.seal_png(seal_s) if use_seal else None
+    boxes = stamp.get("boxes") or None
+    content = pdf.order_pdf(company, doc.number, dt, doc.title, basis, points, position, initials, sign=use_sign,
+                            seal=use_seal, sign_img=sign_png, seal_img=seal_png, blank_number=doc.blank_number,
+                            boxes=boxes)
     doc.file.save(f"prikaz-{doc.pk}.pdf", ContentFile(content), save=False)
     doc.template = template
     doc.save(update_fields=["file", "template"])
@@ -639,7 +670,7 @@ def build_order_files(doc, template, author=None, user=None):
     if blank:
         docx = blank_docx.order_docx(blank, number=doc.number, date_text=dt, title=doc.title, basis=basis,
                                      points=points, signer_pos=position, signer_name=initials, sign_png=sign_png,
-                                     seal_png=seal_png, blank_number=doc.blank_number)
+                                     seal_png=seal_png, blank_number=doc.blank_number, boxes=boxes)
         _attach(doc, docx, f"prikaz-{doc.pk}.docx", f"Приказ — {doc.title[:60]}.docx", author,
                 "Тот же приказ в Word на бланке — для правки и печати")
     for sample in (sign_s, seal_s):
@@ -652,7 +683,7 @@ def build_order_files(doc, template, author=None, user=None):
 
 def build_letter(company, *, template, addressee, subject, body, signer, sign_mode, seal, obj=None, contract=None,
                  parent=None, attachments=(), author=None, user=None, when=None, channel="email", status="registered",
-                 case=None):
+                 case=None, boxes=None):
     """Создаёт исходящее письмо: номер по журналу, PDF на бланке, запись в журнале, история и журнал печатей."""
     when = when or date.today()
     if sign_mode in ("sign", "both") and template.sign_rule == "none":
@@ -679,11 +710,13 @@ def build_letter(company, *, template, addressee, subject, body, signer, sign_mo
     # Образцы (PNG) из «Образцов подписи и печати»; нет образца — условный рисунок
     sign_s = services.signature_sample(signer) if use_sign else None
     seal_s = services.seal_sample(seal) if use_seal and seal else None
-    sign_png, seal_png = services.png_bytes(sign_s), services.png_bytes(seal_s)
+    sign_png = services.sign_png(signer, sign_s) if use_sign else None
+    seal_png = services.seal_png(seal_s) if use_seal and seal else None
+    doc.stamp = {"sign": use_sign, "seal": use_seal and bool(seal), "boxes": boxes or {}}
     content = pdf.letter_pdf(company, doc.number, f"{when:%d.%m.%Y}", addressee, subject, paras, position, short,
                              sign=use_sign, seal=use_seal and bool(seal), attachments=attachments,
                              executor=executor, executor_phone=phone, sign_img=sign_png, seal_img=seal_png,
-                             blank_number=doc.blank_number)
+                             blank_number=doc.blank_number, boxes=boxes)
     doc.file.save(f"ishod-{doc.pk}.pdf", ContentFile(content), save=False)
     doc.status = status
     doc.save()
@@ -695,7 +728,8 @@ def build_letter(company, *, template, addressee, subject, body, signer, sign_mo
         docx = blank_docx.letter_docx(blank, number=doc.number, date_text=f"{when:%d.%m.%Y}", addressee=addressee,
                                       subject=subject, paragraphs=paras, signer_pos=position, signer_name=short,
                                       attachments=attachments, executor=executor, executor_phone=phone,
-                                      sign_png=sign_png, seal_png=seal_png, blank_number=doc.blank_number)
+                                      sign_png=sign_png, seal_png=seal_png, blank_number=doc.blank_number,
+                                      boxes=boxes)
         _attach(doc, docx, f"ishod-{doc.pk}.docx", f"Письмо {doc.number}.docx", author,
                 "Тот же текст в Word на бланке — для правки и печати", role="working")
     if signer:
@@ -748,7 +782,8 @@ def letter(request):
             attachments=[a.strip() for a in p.get("attachments", "").split("\n") if a.strip()],
             author=services.employee_of(request.user), user=request.user,
             case=CaseFile.objects.filter(pk=p.get("case") or 0).exclude(status="archived").first()
-            or CaseFile.for_letter_type(p.get("letter_type")))
+            or CaseFile.for_letter_type(p.get("letter_type")),
+            boxes=stamp_from_post(p)["boxes"])
         messages.success(request, f"Письмо сформировано и зарегистрировано: № {doc.number} от {doc.reg_date:%d.%m.%Y}")
         return redirect(reverse("docflow_detail", args=[doc.pk]) + "?done=1")
     return render(request, "docflow/letter.html", {**ctx, "tab": "letters", "tabs": TABS})
