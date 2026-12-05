@@ -1,5 +1,6 @@
 from django import forms
 
+from objects.models import StaffTemplate
 from staff.models import Employee
 
 from .models import CaseFile, DocTask, Document, Journal, Seal, SealUsage, Template
@@ -264,3 +265,17 @@ class SealForm(StaffMixin, forms.ModelForm):
             if new_image:
                 SealUsage.objects.create(seal=obj, action="update", purpose=f"Образец, версия {obj.image_version}")
         return obj
+
+
+class StaffTemplateForm(forms.ModelForm):
+    """Шаблон кадрового документа: текст с полями {{так}} — его правит администратор без изменения программы."""
+    fieldsets = [("Шаблон", "Для какого документа в карточке сотрудника и на каком листе печатать.",
+                  ["name", "kind", "blank", "is_active"]),
+                 ("Текст шаблона", "Поля в двойных фигурных скобках заполняются в форме, остальной текст "
+                                   "печатается как есть.", ["body"])]
+    wide = {"body", "name"}
+
+    class Meta:
+        model = StaffTemplate
+        fields = ["name", "kind", "blank", "is_active", "body"]
+        widgets = {"body": forms.Textarea(attrs={"rows": 24, "spellcheck": "false", "class": "st-tpl-body"})}

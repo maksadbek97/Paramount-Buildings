@@ -80,13 +80,13 @@ def _png_size(data):
         return im.size
 
 
-def _anchor(key, rid, size, n, box=None):
+def _anchor(key, rid, size, n, box=None, places=None):
     """Образец (PNG) поверх текста: по горизонтали от края листа, по вертикали от строки подписи.
     box — место, выбранное в предпросмотре ([x, y, ширина, высота] от края листа): тогда и по вертикали от листа."""
     if box:
         cx, cy, max_w, max_h = box[0] + box[2] / 2, box[1] + box[3] / 2, box[2], box[3]
     else:
-        cx, cy, max_w, max_h = PLACES[key]
+        cx, cy, max_w, max_h = (places or PLACES)[key]
     k = min(max_w / size[0], max_h / size[1])
     w, h = size[0] * k, size[1] * k
     x, y = int((cx - w / 2) * EMU), int((cy - h / 2) * EMU)
@@ -129,7 +129,7 @@ def plain_sect(sect):
     return re.sub(r"<w:(?:header|footer)Reference\b[^>]*/>", "", sect)
 
 
-def _rebuild(blank_bytes, build, images=None, boxes=None, letterhead=True):
+def _rebuild(blank_bytes, build, images=None, boxes=None, letterhead=True, places=None):
     """Пересобрать DOCX: build(paragraphs, marks) -> новое тело (без sectPr).
     images: {"sign": png, "seal": png} — образцы, marks: готовые вставки для строки подписи.
     letterhead=False — без шапки бланка: колонтитулы отключаются, остаются поля страницы и шрифты."""
@@ -144,7 +144,7 @@ def _rebuild(blank_bytes, build, images=None, boxes=None, letterhead=True):
                                                 f'officeDocument/2006/relationships/image" Target="{target}"/>'
                                                 "</Relationships>")
         extra["word/" + target] = data
-        marks += _anchor(key, rid, _png_size(data), n, mark_box(boxes, key))
+        marks += _anchor(key, rid, _png_size(data), n, mark_box(boxes, key), places)
     if extra and 'Extension="png"' not in types:
         i = types.index(">", types.index("<Types")) + 1
         types = types[:i] + '<Default Extension="png" ContentType="image/png"/>' + types[i:]
@@ -281,3 +281,42 @@ def order_docx(blank_bytes, *, number, date_text, title, basis, points, signer_p
         out.append(_blank_no(blank_number))
         return "".join(out)
     return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes)
+
+
+def template_docx(blank_bytes, *, text, sign_png=None, seal_png=None, blank_number="", boxes=None, letterhead=True,
+                  executor="", executor_phone="", keep_anchored=True):
+    """Кадровый документ по шаблону в Word: строки как в шаблоне (разметка objects.stafftemplates.parse),
+    подпись и печать — у строки с ____."""
+    from objects.stafftemplates import parse
+
+    from .pdf import TPL_PLACES
+    if not letterhead:
+        blank_number = ""
+
+    def build(paras, marks):
+        # надписи бланка письма («Исп.», номер бланка) оставляем; у бланка приказа там образец подписи — не берём
+        anchored = _anchored(paras) if letterhead and keep_anchored else []
+        keep = [_executor(x, executor, executor_phone, blank_number) for x in anchored]
+        out, first = [], True
+        for it in parse(text):
+            if it.get("gap"):
+                out.append(_p())
+                continue
+            par = _p(it["text"], bold=it["bold"], jc={"center": "center", "right": "right", "both": "both"}.get(
+                it["align"]), first=709 if it["indent"] else None, after=60)
+            if it["sign"]:
+                par = _with_marks(par, marks)
+            out.append(par)
+            if first:  # надписи бланка («Исп.», номер бланка) привязаны к первому абзацу — как в письме
+                out += keep
+                first = False
+        if not any(it.get("sign") for it in parse(text)) and marks:
+            out.append(_with_marks(_p(), marks))
+        if blank_number and not any(re.search(r">\s*\d{4,}\s*<", x) for x in anchored):
+            out.append(_blank_no(blank_number))
+        if not anchored and (executor or executor_phone):
+            out += [_p(), _p([x for x in (f"Исп: {executor}" if executor else "",
+                                          f"Тел: {executor_phone}" if executor_phone else "") if x],
+                              size=EXEC_SZ, italic=True)]
+        return "".join(out)
+    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes, letterhead, TPL_PLACES)

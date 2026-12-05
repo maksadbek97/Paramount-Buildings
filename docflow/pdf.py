@@ -441,6 +441,104 @@ def external_pdf(org, org_sub, number, date_text, addressee, subject, paragraphs
     return _save(img)
 
 
+# ---------- Документ по шаблону (кадровые документы сотрудника): строки как в шаблоне ----------
+# Место подписи и печати у строки с ____: центр по горизонтали от края листа, по вертикали от строки
+TPL_PLACES = {"sign": (M + 215, 2, 260, 160), "seal": (M + 560, 8, 240, 240)}
+TPL_TOP, TPL_NEXT_TOP, TPL_BOTTOM = 440, 130, H - 200
+
+
+def template_layout(items, first_top, measure, space):
+    """Раскладка строк шаблона по страницам: [[(y, x0, row, justify, align, bold, sign)]] и (стр., y) подписи.
+    measure(word, bold) — ширина слова. Так же раскладывает static/blank.js (layoutTemplate)."""
+    pages, cur, y, sign_at = [], [], first_top, None
+    lh = int(PT * 1.5)
+    width = W - 2 * M
+    for it in items:
+        if it.get("gap"):
+            y += lh // 2 + 8
+            continue
+        words = bold_words(it["text"])
+        if it["bold"]:
+            words = [(w, True) for w, _ in words]
+        lines = layout(words, measure, space, width, 40 if it["indent"] else 0)
+        for i, (x0, row, justify) in enumerate(lines):
+            if y + lh > TPL_BOTTOM and cur:
+                pages.append(cur)
+                cur, y = [], TPL_NEXT_TOP
+            if it["sign"] and i == 0 and sign_at is None:
+                sign_at = (len(pages), y)
+            cur.append((y, x0, row, justify and it["align"] == "both", it["align"], it["sign"]))
+            y += lh
+        y += 8
+    pages.append(cur)
+    return pages, sign_at
+
+
+def template_pages(company, text, *, letterhead=True, sign=False, seal=False, sign_img=None, seal_img=None,
+                   boxes=None, blank_number="", executor="", executor_phone=""):
+    """Кадровый документ по шаблону: страницы (картинки Pillow). Первая — на фирменном бланке (или чистый лист),
+    следующие — без шапки. Подпись и печать — у строки с ____ (или там, куда их перетащили в предпросмотре)."""
+    from objects.stafftemplates import parse
+    regular, bold_f = font(PT), font(PT, True)
+    space = regular.getlength(" ")
+    pages, sign_at = template_layout(parse(text), TPL_TOP if letterhead else PLAIN_TOP,
+                                     lambda w, b: (bold_f if b else regular).getlength(w), space)
+    images = []
+    for n, rows in enumerate(pages):
+        img = Image.new("RGB", (W, H), "white")
+        d = ImageDraw.Draw(img)
+        if n == 0 and letterhead:
+            _letterhead(img, d, company)
+        for y, x0, row, justify, align, _sign in rows:
+            gaps = len(row) - 1
+            total = sum(w for _, _, w in row) + space * gaps
+            extra = (W - 2 * M - x0 - total) / gaps if justify and gaps else 0
+            x = {"center": (W - total) / 2, "right": W - M - total}.get(align, M + x0)
+            for word, b, w in row:
+                d.text((x, y), word, font=bold_f if b else regular, fill=INK)
+                x += w + space + extra
+        images.append(img)
+    if sign_at and (sign or seal):
+        img = images[sign_at[0]]
+        d = ImageDraw.Draw(img)
+        y = sign_at[1]
+        for key, on, src in (("seal", seal, seal_img), ("sign", sign, sign_img)):
+            if not on:
+                continue
+            mark, b = _open_png(src), mark_box(boxes, key)
+            place = TPL_PLACES[key]
+            cx, cy = (b[0] + b[2] / 2, b[1] + b[3] / 2) if b else (place[0], y + place[1])
+            if mark:
+                _paste_fit(img, mark, cx, cy, *(b[2:] if b else place[2:]))
+            elif key == "seal":
+                _seal(img, cx, cy, company)
+            else:
+                _signature(d, cx - 115, cy + 6)
+    last = ImageDraw.Draw(images[-1])
+    _executor(last, executor, executor_phone)
+    if letterhead:
+        _blank_number(ImageDraw.Draw(images[0]), blank_number)
+    return images
+
+
+def template_pdf(company, text, **kw):
+    pages = template_pages(company, text, **kw)
+    buf = io.BytesIO()
+    pages[0].save(buf, "PDF", resolution=150.0, quality=70, save_all=True, append_images=pages[1:])
+    return buf.getvalue()
+
+
+def template_jpeg(company, text, **kw):
+    """Тот же документ картинкой JPEG: страницы одна под другой."""
+    pages = template_pages(company, text, **kw)
+    img = Image.new("RGB", (W, H * len(pages)), "white")
+    for i, p in enumerate(pages):
+        img.paste(p, (0, H * i))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=88)
+    return buf.getvalue()
+
+
 def _save(img):
     buf = io.BytesIO()
     img.save(buf, "PDF", resolution=150.0, quality=70)

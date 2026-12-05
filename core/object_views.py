@@ -769,3 +769,114 @@ def safety_upload(request, pk, kind="other"):
                      "файл." + (" На сайте по ссылке (демо) файл не сохраняется — загрузка работает в рабочей "
                                "системе на сервере." if getattr(settings, "DEMO_MODE", False) else ""),
                      extra=_staff_ctx(obj))
+
+
+def _template_number(kind):
+    """Предварительный номер документа по журналу (приказы, договоры или внутренние) — номер расходуется
+    только при сохранении, поэтому в форме он «предварительный»."""
+    from docflow.models import CaseFile, Journal
+    from docflow.services import JOURNAL_FOR
+    from objects.staffdocs import DOCFLOW_KIND
+    df_kind, case_index = DOCFLOW_KIND.get(kind, ("internal", "02-03"))
+    journal = Journal.objects.filter(kind=JOURNAL_FOR.get(df_kind, df_kind), is_active=True).first()
+    case = CaseFile.by_index(case_index)
+    return (journal.example_for(case) if journal else ""), df_kind, case
+
+
+@login_required
+def staff_template(request, pk, wid, kind, tid=None):
+    """«Создать документ по шаблону» в карточке сотрудника: человек заполняет только поля, текст собирается сам
+    из шаблона (его правит администратор в «Документы → Шаблоны»). Предпросмотр на бланке, правка текста,
+    PDF, Word, JPEG и печать; после сохранения документ зарегистрирован и лежит в карточке сотрудника."""
+    from django.contrib import messages
+    from django.shortcuts import redirect
+
+    from company.models import Company
+    from docflow import services
+    from docflow.forms import staff_qs
+    from docflow.models import Document
+    from docflow.views import blank_data, build_template_files, letter_blank, order_blank
+    from objects import stafftemplates as st
+    from objects.models import StaffTemplate
+    if kind not in EmployeeDocument.Kind.values:
+        raise Http404
+    obj, worker = _worker(pk, wid)
+    card = reverse("object_staff_card", args=[obj.pk, worker.pk])
+    company = Company.get()
+    label = dict(EmployeeDocument.Kind.choices)[kind]
+    templates = list(StaffTemplate.objects.filter(kind=kind, is_active=True))
+    tpl = next((t for t in templates if t.pk == tid), None) if tid else (templates[0] if templates else None)
+    if tid and not tpl:
+        raise Http404
+    number, df_kind, case = _template_number(kind)
+
+    if request.method == "POST" and tpl:
+        text = (request.POST.get("text") or "").strip()
+        if not text:
+            messages.error(request, "Текст документа пустой — сформируйте его из полей.")
+            return redirect(request.path)
+        try:
+            doc_date = date.fromisoformat(request.POST.get("doc_date") or "")
+        except ValueError:
+            doc_date = date.today()
+        executor = staff_qs().filter(pk=request.POST.get("author") or 0).first() or services.employee_of(request.user)
+        title = f"{tpl.name}: {worker.full_name}"
+        doc = Document.objects.create(
+            kind=df_kind, subtype=f"Кадровый документ · {label}", title=title[:255], doc_date=doc_date,
+            construction_object=obj, case=case, status="draft", confidential=True, summary=text,
+            counterparty=worker.full_name if df_kind == "contract" else "",
+            contract_type="other" if df_kind == "contract" else "", author=executor,
+            signer=company.director)
+        services.log(doc, "create", f"Создан по шаблону «{tpl.name}» в карточке сотрудника объекта «{obj}»",
+                     request.user)
+        try:
+            services.register(doc, request.user)
+        except services.ActionError as e:
+            messages.warning(request, f"Документ не зарегистрирован: {e}")
+        preview = (request.POST.get("number_preview") or "").strip()
+        if doc.number and preview and preview != doc.number and preview in text:
+            doc.summary = text.replace(preview, doc.number)  # номер заняли, пока заполняли форму, — ставим выданный
+            doc.save(update_fields=["summary"])
+        build_template_files(doc, request, tpl.blank)
+        from . import audit
+        edoc = EmployeeDocument.objects.create(employee=worker, kind=kind, document=doc, doc_date=doc_date,
+                                               title=tpl.name)
+        audit.log(request, edoc, AuditLog.Action.CREATE)
+        messages.success(request, f"«{tpl.name}» сохранён в карточке сотрудника" +
+                         (f", рег. № {doc.number}" if doc.number else ""))
+        return redirect(card)
+
+    objects_qs = ConstructionObject.objects.exclude(status="archive").order_by("name")
+    people = list(staff_qs())
+    fields, text = [], ""
+    if tpl:
+        fields = st.form_fields(tpl, worker, company, number)
+        text = st.fill(tpl.body, st.text_values(fields, {str(o.pk): o.name for o in objects_qs},
+                                                {str(e.pk): e.full_name for e in people}))
+    data = blank_data(company, "order" if (tpl and tpl.blank == "order") else "universal", request.user)
+    blank_urls = {}
+    for key, t in (("order", order_blank()), ("letter", letter_blank())):
+        blank_urls[key] = t.file.url if t and t.file and t.is_docx else ""
+    blank_urls["plain"] = blank_urls["letter"] or blank_urls["order"]
+    data.update({
+        "kind": "template", "number": number, "docx": blank_urls.get(tpl.blank if tpl else "order", ""),
+        "tpl": {
+            "kind": kind, "employee": worker.pk, "card": card, "label": label,
+            "templates": [{"id": t.pk, "name": t.name, "body": t.body, "blank": t.blank,
+                           "edit": reverse("docflow_staff_template_edit", args=[t.pk])} for t in templates],
+            "current": tpl.pk if tpl else None,
+            "defaults": st.defaults(worker, company, number),
+            "specs": {k: list(v) for k, v in st.SPECS.items()},
+            "groups": [list(g) for g in st.GROUPS],
+            "objects": {str(o.pk): [o.name, o.city or ""] for o in objects_qs},
+            "persons": {str(e.pk): e.full_name for e in people},
+            "fio": list(st.split_fio(worker.full_name)),
+            "blank": st.BLANK,
+        },
+    })
+    return render(request, "object/staff_template.html", {
+        "obj": obj, "cur_obj": obj, "form_obj": obj, "w": worker, "kind": kind, "label": label, "tpl": tpl,
+        "templates": templates, "fields": fields, "groups": st.grouped(fields), "text": text, "back": card,
+        "number": number, "blank_data": data, "people": people, "me": services.employee_of(request.user),
+        "objects_list": objects_qs, "can_edit_templates": request.user.is_superuser or request.user.is_staff,
+        "today": date.today()})

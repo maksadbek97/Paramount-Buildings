@@ -15,6 +15,23 @@
     </div>
   </article>{% endfor %}
 </div>
+<div class="tabhead df-th" id="staff-templates">
+  <div><h2>Шаблоны кадровых документов</h2><p class="muted">Текст с полями <code>{% templatetag openvariable %}ФИО_сотрудника{% templatetag closevariable %}</code>, <code>{% templatetag openvariable %}должность{% templatetag closevariable %}</code>, <code>{% templatetag openvariable %}дата_приёма{% templatetag closevariable %}</code>… В карточке сотрудника объекта у документа есть кнопка «Создать по шаблону»: заполняют только поля — текст, PDF, Word и JPEG собираются сами. Текст шаблона можно изменить здесь, без программиста.</p></div>
+  <div class="tabhead-act"><a class="btn btn-primary" href="{% url 'docflow_staff_template_new' %}">{% icon 'plus' 18 %}Добавить шаблон</a></div>
+</div>
+<section class="card flat">
+  <table class="otable st-tpl-list">
+    <thead><tr><th>Шаблон</th><th>Документ сотрудника</th><th>Оформление</th><th>Поля</th><th>Изменён</th><th></th></tr></thead>
+    <tbody>{% for t in staff_templates %}<tr class="{% if not t.is_active %}dim{% endif %}" data-st-tpl="{{ t.pk }}">
+      <td data-label="Шаблон"><div class="on"><span class="dic">{% icon 'file' 18 %}</span><div><b>{{ t.name }}</b><small>{% if t.is_active %}используется{% else %}отключён{% endif %}</small></div></div></td>
+      <td data-label="Документ">{{ t.get_kind_display }}</td>
+      <td data-label="Оформление">{{ t.get_blank_display }}</td>
+      <td data-label="Поля"><div class="tags">{% for f in t.fields %}<span>{{ f }}</span>{% endfor %}</div></td>
+      <td data-label="Изменён" class="nowrap">{{ t.updated_at|date:"d.m.Y H:i" }}</td>
+      <td class="r nowrap"><a class="btn btn-ghost btn-sm" href="{% url 'docflow_staff_template_edit' t.pk %}">{% icon 'edit' 16 %}Изменить текст</a></td>
+    </tr>{% empty %}<tr><td colspan="6" class="muted">Шаблонов пока нет — добавьте первый.</td></tr>{% endfor %}</tbody>
+  </table>
+</section>
 <h2>Шаблоны документов</h2>
 <section class="card flat">
   <table class="otable">

@@ -379,12 +379,13 @@ class SiteEmployee(models.Model):
         for d in self.docs.all():
             have.setdefault(d.kind, []).append(d)
         out = []
+        with_tpl = set(StaffTemplate.objects.filter(is_active=True).values_list("kind", flat=True))
         for kind, label in EmployeeDocument.Kind.choices:
             docs = have.get(kind, [])
             required = kind in EmployeeDocument.REQUIRED
             if docs or kind in EmployeeDocument.SHOWN or kind == "other":
                 out.append({"kind": kind, "label": label, "docs": docs, "required": required,
-                            "generate": kind in EmployeeDocument.GENERATED,
+                            "generate": kind in EmployeeDocument.GENERATED, "templates": kind in with_tpl,
                             "term": kind in EmployeeDocument.WITH_TERM})
         return out
 
@@ -439,6 +440,18 @@ class EmployeeDocument(FileDocMixin, models.Model):
     def __str__(self):
         return self.title or self.get_kind_display()
 
+    @property
+    def extra_files(self):
+        """Word и JPEG того же документа (созданного по шаблону): [{file, name, label}]."""
+        if not self.document_id or self.file:
+            return []
+        out = []
+        for ext, label in (("docx", "Word"), ("jpg", "JPEG")):
+            f = self.document.files.filter(name__endswith="." + ext).order_by("-version", "-id").first()
+            if f and f.file:
+                out.append({"file": f.file, "name": f.name, "label": label})
+        return out
+
 
 class ObjectSafetyDoc(FileDocMixin, models.Model):
     """Документ по охране труда и технике безопасности на уровне объекта: журналы инструктажей,
@@ -489,3 +502,68 @@ class ObjectSafetyDoc(FileDocMixin, models.Model):
         return [{"kind": k, "label": label, "docs": have.get(k, []), "required": k in cls.REQUIRED,
                  "hint": cls.HINTS.get(k, ""), "term": k in cls.WITH_TERM}
                 for k, label in cls.Kind.choices]
+
+
+HIRING_ORDER_TEMPLATE = """ПРИКАЗ
+№ {{номер_приказа}}
+«{{дата_приказа}}»
+<div align="center">
+О ПРИЁМЕ НА РАБОТУ
+</div>
+В соответствии с Трудовым кодексом Республики Казахстан и на основании заявления работника о приёме на работу,
+ПРИКАЗЫВАЮ:
+1. Принять {{ФИО_сотрудника}} на работу на должность {{должность}} с {{дата_приёма}}.
+2. Определить местом выполнения трудовых обязанностей строительный объект {{название_объекта}}, расположенный в городе {{город}}.
+3. Установить работнику должностной оклад согласно штатному расписанию.
+4. Отделу кадров обеспечить оформление необходимых кадровых документов и внесение соответствующих сведений о приёме на работу.
+5. Контроль за исполнением настоящего приказа возложить на ответственного за организацию работ на объекте — {{ответственный}}.
+6. Настоящий приказ вступает в силу с даты его подписания.
+
+Основание: заявление {{ФИО_сотрудника}} о приёме на работу от {{дата_заявления}}.
+
+{{должность_руководителя}} ______________ /{{ФИО_директора}}/
+
+С приказом ознакомлен:
+{{ФИО_сотрудника}} ______________
+«{{дата_ознакомления}}»"""
+
+
+class StaffTemplate(models.Model):
+    """Шаблон кадрового документа (приказ о приёме, заявление, договор…): текст с полями {{так}}.
+    В карточке сотрудника человек заполняет только поля — текст собирается сам. Текст шаблона правит
+    администратор в «Документы → Шаблоны», без изменения программы."""
+
+    class Blank(models.TextChoices):
+        ORDER = "order", "Фирменный бланк приказа"
+        LETTER = "letter", "Фирменный бланк письма"
+        PLAIN = "plain", "Чистый лист (без бланка)"
+
+    name = models.CharField("Название шаблона", max_length=150)
+    kind = models.CharField("Для какого документа сотрудника", max_length=12, choices=EmployeeDocument.Kind.choices,
+                            default=EmployeeDocument.Kind.ORDER,
+                            help_text="В карточке сотрудника кнопка «Создать по шаблону» появится у этого документа")
+    body = models.TextField(
+        "Текст шаблона",
+        help_text="Поля пишутся в двойных фигурных скобках: {{ФИО_сотрудника}}, {{должность}}, {{дата_приёма}}, "
+                  "{{название_объекта}}, {{город}}, {{ответственный}}, {{номер_приказа}}, {{дата_приказа}}, "
+                  "{{дата_заявления}}, {{должность_руководителя}}, {{ФИО_директора}}, {{дата_ознакомления}}, "
+                  "{{название_компании}}. Любое другое имя в скобках станет полем, которое заполняют вручную. "
+                  "Строка из заглавных букв печатается жирным (по центру, если не кончается двоеточием); "
+                  "текст между <div align=\"center\"> и </div> — по центру жирным; **так** — жирным. "
+                  "Подпись и печать ставятся у первой строки с подчёркиваниями __________ (не короче 10).")
+    blank = models.CharField("Оформление", max_length=10, choices=Blank.choices, default=Blank.ORDER)
+    is_active = models.BooleanField("Используется", default=True)
+    updated_at = models.DateTimeField("Изменён", auto_now=True)
+
+    class Meta:
+        verbose_name = "Шаблон кадрового документа"
+        verbose_name_plural = "Шаблоны кадровых документов"
+        ordering = ["kind", "name"]
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def fields(self):
+        from .stafftemplates import placeholders
+        return placeholders(self.body)

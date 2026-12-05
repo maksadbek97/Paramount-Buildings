@@ -1,0 +1,100 @@
+{% extends "base.html" %}{% load ui static %}
+{% block title %}{{ label }} по шаблону · {{ w.full_name }} · Paramount Buildings{% endblock %}
+{% block content %}
+<div class="fpage">
+<nav class="crumbs" aria-label="Навигация"><a href="{% url 'object_detail' obj.pk %}">{{ obj.name }}</a><span>/</span><a href="{{ back }}">{{ w.full_name }}</a><span>/</span><b>{{ label }}</b></nav>
+<div class="page-head"><div class="titles"><h1>{{ label }} — по шаблону</h1>
+  <div class="sub">{{ w.full_name }}{% if w.position %} · {{ w.position }}{% endif %} · объект «{{ obj.name }}». Заполните поля — текст документа соберётся сам. Перед сохранением его можно поправить.</div></div></div>
+
+{% if not tpl %}
+<section class="form-card wide st-tpl-empty">
+  <h3>Для «{{ label }}» шаблона пока нет</h3>
+  <p class="muted">Шаблон — это текст документа с полями в фигурных скобках, например <code>{% templatetag openvariable %}ФИО_сотрудника{% templatetag closevariable %}</code>. Его добавляет администратор в «Документы → Шаблоны → Шаблоны кадровых документов»; после этого здесь появится форма.</p>
+  <div class="form-actions">
+    <a class="btn btn-ghost btn-lg" href="{{ back }}">Назад</a>
+    <a class="btn btn-ghost btn-lg" href="{% url 'object_staff_upload' obj.pk w.pk kind %}">{% icon 'camera' 18 %}Загрузить файл / фото</a>
+    {% if can_edit_templates %}<a class="btn btn-primary btn-lg" href="{% url 'docflow_staff_template_new' %}">{% icon 'plus' 18 %}Добавить шаблон</a>{% endif %}
+  </div>
+</section>
+{% else %}
+<form method="post" class="form-card wide st-tpl-form" id="stTplForm" novalidate data-blank="template"{% if DEMO %} data-demo="1"{% endif %}>{% csrf_token %}
+  <input type="hidden" name="number_preview" value="{{ number }}">
+  <input type="hidden" name="doc_date" value="{{ today|date:'Y-m-d' }}">
+  <div class="st-tpl-bar">
+    {% if templates|length > 1 %}<div class="st-tpl-pick" role="tablist" aria-label="Шаблон">{% for t in templates %}<a class="chip{% if t.pk == tpl.pk %} on{% endif %}" href="{% url 'object_staff_template_one' obj.pk w.pk kind t.pk %}">{{ t.name }}</a>{% endfor %}</div>
+    {% else %}<span class="st-tpl-name">{% icon 'file' 17 %}Шаблон: <b>{{ tpl.name }}</b></span>{% endif %}
+    {% if can_edit_templates %}<a class="btn-dl" href="{% url 'docflow_staff_template_edit' tpl.pk %}">{% icon 'edit' 15 %}Изменить текст шаблона</a>{% endif %}
+  </div>
+  <div id="stFields">
+  {% for gkey, gtitle, ghint, gfields in groups %}
+  <div class="fgroup" data-group="{{ gkey }}">
+    <div class="fgroup-h"><h3>{{ gtitle }}</h3>{% if ghint %}<p>{{ ghint }}</p>{% endif %}</div>
+    <div class="fgrid">
+    {% for f in gfields %}
+      {% if f.type == 'fio' %}
+      <div class="field"><label for="f_{{ f.key }}_0">Фамилия</label><input id="f_{{ f.key }}_0" name="f_{{ f.key }}_0" data-key="{{ f.key }}" data-fio="0" value="{{ f.fio.0 }}" autocomplete="off"></div>
+      <div class="field"><label for="f_{{ f.key }}_1">Имя</label><input id="f_{{ f.key }}_1" name="f_{{ f.key }}_1" data-key="{{ f.key }}" data-fio="1" value="{{ f.fio.1 }}" autocomplete="off"></div>
+      <div class="field"><label for="f_{{ f.key }}_2">Отчество</label><input id="f_{{ f.key }}_2" name="f_{{ f.key }}_2" data-key="{{ f.key }}" data-fio="2" value="{{ f.fio.2 }}" autocomplete="off"><div class="help">{{ f.label }} в тексте: <b data-fio-out="{{ f.key }}">{{ f.value }}</b></div></div>
+      {% else %}
+      <div class="field{% if f.type == 'company' or f.type == 'salary' %} wide{% endif %}">
+        <label for="f_{{ f.key }}">{{ f.label }}</label>
+        {% if f.type == 'object' %}<select id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="object">{% for o in objects_list %}<option value="{{ o.pk }}"{% if f.value == o.pk|stringformat:"s" %} selected{% endif %}>{{ o.name }}</option>{% endfor %}</select>
+        {% elif f.type == 'person' %}<select id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="person"><option value="">— выберите —</option>{% for e in people %}<option value="{{ e.pk }}"{% if f.value == e.pk|stringformat:"s" %} selected{% endif %}>{{ e.full_name }}{% if e.position %} — {{ e.position }}{% endif %}</option>{% endfor %}</select>
+        {% elif f.type == 'date' %}<input type="date" id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="date" value="{{ f.value }}">
+        {% elif f.type == 'number' %}<input id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="number" value="{{ f.value }}" readonly><div class="help">Присваивается автоматически по журналу регистрации при сохранении (сейчас — предварительно).</div>
+        {% elif f.type == 'company' or f.type == 'salary' %}<input id="f_{{ f.key }}" data-key="{{ f.key }}" data-type="{{ f.type }}" value="{{ f.value }}" readonly><div class="help">{% if f.type == 'company' %}Из настроек организации — вручную не вводится.{% else %}Оклад вручную не указывается.{% endif %}</div>
+        {% else %}<input id="f_{{ f.key }}" name="f_{{ f.key }}" data-key="{{ f.key }}" data-type="{{ f.type }}" value="{{ f.value }}" autocomplete="off"{% if f.type == 'city' %} list="stCities"{% endif %}>{% endif %}
+      </div>
+      {% endif %}
+    {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+  </div>
+  <datalist id="stCities">{% for o in objects_list %}{% if o.city %}<option value="{{ o.city }}">{% endif %}{% endfor %}</datalist>
+
+  <div class="fgroup" data-group="text">
+    <div class="fgroup-h"><h3>Текст документа</h3><p>Собран из шаблона по заполненным полям. Если нужно — поправьте текст прямо здесь: в документ попадёт именно он.</p></div>
+    <div class="fgrid"><div class="field wide">
+      <textarea id="stText" name="text" rows="24" spellcheck="true" class="st-text" aria-label="Текст документа">{{ text }}</textarea>
+      <div class="help st-text-note" id="stTextNote" hidden>Текст изменён вручную — поля больше не перезаписывают его. <button type="button" class="linkbtn" id="stRegen">Собрать заново из полей</button></div>
+    </div></div>
+  </div>
+
+  <div class="fgroup" data-group="exec">
+    <div class="fgroup-h"><h3>Исполнитель</h3><p>Печатается внизу документа: «Исп: … Тел: …».</p></div>
+    <div class="fgrid"><div class="field"><label for="id_author">Исполнитель</label>
+      <select id="id_author" name="author"><option value="">— без исполнителя —</option>{% for e in people %}<option value="{{ e.pk }}"{% if me and me.pk == e.pk %} selected{% endif %}>{{ e.full_name }}</option>{% endfor %}</select></div></div>
+  </div>
+
+  <div class="form-actions">
+    <a class="btn btn-ghost btn-lg" href="{{ back }}">Отмена</a>
+    <button class="btn btn-ghost btn-lg" type="button" id="pbOrderPreview">{% icon 'eye' 18 %}Предпросмотр</button>
+    <button class="btn btn-primary btn-lg" type="submit" id="stSave">{% icon 'check' 18 %}Сформировать и сохранить в карточку</button>
+  </div>
+</form>
+
+<section class="form-card wide" id="pbOrder" hidden>
+  <div class="fgroup solo"><div class="fgrid"><div class="field wide">
+    <h3>Предпросмотр документа</h3>
+    <p class="muted">Так документ будет выглядеть в PDF, Word и JPEG{% if tpl.blank != 'plain' %} — на фирменном бланке{% endif %}. Номер <b>{{ number|default:"—" }}</b> присваивается при сохранении (сейчас — предварительно). Снимите галочку, если подпись или печать не нужны; их можно перетащить на листе.</p>
+    <div class="pb-stampbar">
+      <label class="pb-chk"><input type="checkbox" id="pbUseSign" checked> {% icon 'pen' 18 %}Подпись</label>
+      <label class="pb-chk"><input type="checkbox" id="pbUseSeal" checked> {% icon 'stamp' 18 %}Печать</label>
+      <button type="button" class="btn btn-ghost" id="pbOrderReset">Вернуть на место</button>
+      <small class="muted">Текст правьте в поле «Текст документа» выше — лист обновится сам.</small>
+    </div>
+    <div class="st-pages" id="stPages"></div>
+    <div class="df-done-grid st-dl">
+      <a class="btn btn-primary" id="pbOrderPdf" href="#" download>{% icon 'download' 18 %}Скачать PDF</a>
+      <a class="btn btn-ghost" id="pbOrderDocx" href="#" download>{% icon 'download' 18 %}Скачать Word</a>
+      <a class="btn btn-ghost" id="pbOrderJpg" href="#" download>{% icon 'download' 18 %}Скачать JPEG</a>
+      <a class="btn btn-ghost" id="pbOrderPrint" href="#">{% icon 'print' 18 %}Печать</a>
+    </div>
+  </div></div></div>
+</section>
+{% include "docflow/_blank_assets.html" %}
+<script src="{% asset 'stafftpl.js' %}" defer></script>
+{% endif %}
+</div>
+{% endblock %}

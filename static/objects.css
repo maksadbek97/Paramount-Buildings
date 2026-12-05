@@ -434,3 +434,18 @@ a.st { text-decoration: none; }
 .sf-doc { margin: 2px 0; font-size: 14px; }
 .sf-table td:first-child { min-width: 240px; }
 .card.flat .sf-note { padding: 0 18px; }
+
+/* Кадровый документ по шаблону */
+.st-tpl-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; justify-content: space-between; margin-bottom: 6px; }
+.st-tpl-name { display: inline-flex; align-items: center; gap: 6px; }
+.st-tpl-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.st-tpl-pick .chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line, #dde3ec); text-decoration: none; color: inherit; }
+.st-tpl-pick .chip.on { background: var(--accent, #1f6feb); border-color: transparent; color: #fff; }
+.st-text { width: 100%; min-height: 420px; font: 15px/1.55 Arial, "Liberation Sans", sans-serif; resize: vertical; }
+.st-text-note { color: var(--warn, #9a6700); }
+.linkbtn { background: none; border: 0; padding: 0; color: var(--accent, #1f6feb); text-decoration: underline; cursor: pointer; font: inherit; }
+.st-pages { display: grid; gap: 18px; }
+.st-dl { margin-top: 14px; }
+.st-tpl-body { font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; min-height: 460px; }
+.st-tpl-list .tags span { font-size: 12px; }
+.st-local:empty { display: none; }

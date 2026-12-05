@@ -1,5 +1,6 @@
 {% extends "base.html" %}{% load ui %}
-{% block title %}{{ w.full_name }} · {{ obj.name }} · Paramount Buildings{% endblock %}
+{% block title %}{{ w.full_name }} · {{ obj.name }} · Paramount Buildings{% if DEMO %}<script src="{% asset 'stafftpl.js' %}" defer></script>{% endif %}
+{% endblock %}
 {% block content %}
 <nav class="crumbs" aria-label="Навигация"><a href="{% url 'object_list' %}">Объекты</a><span>/</span><a href="{% url 'object_detail' obj.pk %}">{{ obj.name }}</a><span>/</span><a href="{{ back }}">Сотрудники</a><span>/</span><b>{{ w.full_name }}</b></nav>
 <section class="st-head card">
@@ -27,6 +28,7 @@
 {% for s in slots %}
   <section class="card st-slot{% if s.docs %} has{% elif s.required %} need{% endif %}">
     <header><h3>{{ s.label }}</h3>{% if s.docs %}<span class="st-chip ok">✓ есть</span>{% elif s.required %}<span class="st-chip no">нужно</span>{% endif %}</header>
+    <div class="st-local" data-st-local="{{ s.kind }}"></div>
     {% if s.term and not s.docs %}<p class="muted small">При загрузке укажите «Действует до» — система подскажет, когда продлевать.</p>{% endif %}
     {% for d in s.docs %}{% with f=d.main_file %}
     <div class="st-doc">
@@ -36,16 +38,18 @@
         <b>{{ d }}</b>
         <small class="muted block">от {{ d.doc_date|date:"d.m.Y" }}{% if d.valid_until %} · <span class="{% if d.expired %}bad{% elif d.expiring %}warn-t{% endif %}">до {{ d.valid_until|date:"d.m.Y" }}{% if d.expired %} — просрочен{% elif d.expiring %} — скоро истекает{% endif %}</span>{% endif %}</small>
         {% if d.reg_number %}<small class="block">Рег. № <a href="{% url 'docflow_detail' d.document_id %}"><b>{{ d.reg_number }}</b></a> · в Едином журнале</small>{% else %}<small class="muted block">не зарегистрирован</small>{% endif %}
-        {% if f %}<div class="st-doc-a"><a class="btn-dl" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}">{% icon 'eye' 15 %}Просмотр</a><a class="btn-dl" href="{{ f.url }}" download>{% icon 'download' 15 %}Скачать</a></div>{% endif %}
+        {% if f %}<div class="st-doc-a"><a class="btn-dl" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}">{% icon 'eye' 15 %}Просмотр</a><a class="btn-dl" href="{{ f.url }}" download>{% icon 'download' 15 %}{% if d.extra_files %}PDF{% else %}Скачать{% endif %}</a>{% for x in d.extra_files %}<a class="btn-dl" href="{{ x.file.url }}" download="{{ x.name }}">{% icon 'download' 15 %}{{ x.label }}</a>{% endfor %}{% if f.name|slice:"-4:" == ".pdf" %}<a class="btn-dl" href="{{ f.url }}" data-print>{% icon 'print' 15 %}Печать</a>{% endif %}</div>{% endif %}
       </div>
     </div>
     {% endwith %}{% endfor %}
     <div class="st-slot-a">
-      {% if s.generate %}<a class="btn {% if s.docs %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'object_staff_generate' obj.pk w.pk s.kind %}">{% icon 'stamp' 17 %}Создать на бланке</a>{% endif %}
-      <a class="btn {% if s.generate or s.docs %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'object_staff_upload' obj.pk w.pk s.kind %}">{% icon 'camera' 17 %}{% if s.docs %}Добавить ещё{% else %}Загрузить фото / скан{% endif %}</a>
+      <a class="btn {% if s.templates and not s.docs %}btn-primary{% else %}btn-ghost{% endif %}" href="{% url 'object_staff_template' obj.pk w.pk s.kind %}" title="Заполнить поля — текст документа соберётся по шаблону">{% icon 'file' 17 %}Создать по шаблону</a>
+      <a class="btn {% if s.templates or s.docs %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'object_staff_upload' obj.pk w.pk s.kind %}">{% icon 'camera' 17 %}{% if s.docs %}Загрузить ещё{% else %}Загрузить файл / фото{% endif %}</a>
+      {% if s.generate %}<a class="btn btn-ghost" href="{% url 'object_staff_generate' obj.pk w.pk s.kind %}">{% icon 'stamp' 17 %}Свободный текст на бланке</a>{% endif %}
     </div>
   </section>
 {% endfor %}
 </div>
 <p class="foot-note">Зарегистрированные документы получают номер по журналу и видны в разделе <a href="{% url 'docflow_register' %}">Документы → Единый журнал</a>; сами файлы остаются здесь, в карточке сотрудника.</p>
+{% if DEMO %}<script src="{% asset 'stafftpl.js' %}" defer></script>{% endif %}
 {% endblock %}

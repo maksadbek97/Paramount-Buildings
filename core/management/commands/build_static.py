@@ -79,11 +79,13 @@ def object_pages():
         pages[f"{base}output/"] = f"{base}output/"
         for what in NEW:
             pages[f"{base}new/{what}/"] = f"{base}new/{what}/"
-    from objects.models import EmployeeDocument, SiteEmployee
+    from objects.models import EmployeeDocument, SiteEmployee, StaffTemplate
     for w in SiteEmployee.objects.all():  # сотрудники объекта: карточка, правка, загрузка и создание документов
         base = f"/objects/{w.construction_object_id}/staff/{w.pk}/"
         for sub in ["", "edit/"] + [f"upload/{k}/" for k in EmployeeDocument.Kind.values] + \
-                [f"create/{k}/" for k in EmployeeDocument.GENERATED]:
+                [f"create/{k}/" for k in EmployeeDocument.GENERATED] + \
+                [f"template/{k}/" for k in EmployeeDocument.Kind.values] + \
+                [f"template/{t.kind}/{t.pk}/" for t in StaffTemplate.objects.filter(is_active=True)]:
             pages[base + sub] = base + sub
     from objects.models import ObjectSafetyDoc
     for pk in ConstructionObject.objects.values_list("pk", flat=True):  # документы ОТ и ТБ объекта
@@ -122,6 +124,10 @@ def docflow_pages():
     for pk in Journal.objects.values_list("pk", flat=True):
         pages[f"{base}journals/{pk}/"] = f"{base}journals/{pk}/"
         pages[f"{base}journals/{pk}/edit/"] = f"{base}journals/{pk}/edit/"
+    pages[base + "templates/staff/new/"] = base + "templates/staff/new/"
+    from objects.models import StaffTemplate
+    for pk in StaffTemplate.objects.values_list("pk", flat=True):  # шаблоны кадровых документов
+        pages[f"{base}templates/staff/{pk}/"] = f"{base}templates/staff/{pk}/"
     for prefix, model in [("cases", CaseFile), ("templates", Template), ("seals", Seal)]:
         for pk in model.objects.values_list("pk", flat=True):
             pages[f"{base}{prefix}/{pk}/"] = f"{base}{prefix}/{pk}/"
