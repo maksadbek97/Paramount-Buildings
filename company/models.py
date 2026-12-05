@@ -30,6 +30,12 @@ class Company(models.Model):
                                  on_delete=models.SET_NULL, related_name="+")
     accountant = models.ForeignKey("staff.Employee", verbose_name="Главный бухгалтер", null=True, blank=True,
                                    on_delete=models.SET_NULL, related_name="+")
+    director_position_dat = models.CharField(
+        "Должность руководителя (кому?)", max_length=120, blank=True,
+        help_text="Для шапки заявлений: «Директору». Пусто — из должности руководителя.")
+    director_name_dat = models.CharField(
+        "ФИО руководителя (кому?)", max_length=150, blank=True,
+        help_text="Для шапки заявлений: «Балтаеву Нурбеку Шарипжанулы». Пусто — склоняется само из ФИО руководителя.")
     legal_address = models.CharField("Юридический адрес", max_length=255, blank=True)
     actual_address = models.CharField("Фактический адрес", max_length=255, blank=True)
     phone = models.CharField("Телефон", max_length=50, blank=True)

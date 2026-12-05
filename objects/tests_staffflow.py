@@ -59,11 +59,56 @@ class StaffFlowTests(TestCase):
 
     def test_application_template_is_users_text(self):
         names = [st.norm(n) for n in self.tpl.fields]
-        for n in ("должность_руководителя", "фио_руководителя", "фио_сотрудника", "иин_сотрудника",
+        for n in ("кому_должность", "кому_фио", "от_кого", "фио_сотрудника", "иин_сотрудника",
                   "адрес_сотрудника", "телефон_сотрудника", "название_организации", "должность_сотрудника",
                   "дата_начала_работы", "название_объекта", "город", "дата_заявления"):
             self.assertIn(n, names)
         self.assertEqual(self.tpl.blank, "plain")
+
+    def test_application_header_right_bold_and_date_below_text(self):
+        from docflow.pdf import M, W, template_layout
+        from docflow.pdf import font, PT
+        text = self.client.get(self.tpl_url()).context["text"]
+        items = st.parse(text)
+        head = [it for it in items if not it.get("gap")][:6]
+        self.assertEqual(head[0]["text"], "Директору ТОО «Paramount Buildings»")
+        self.assertTrue(all(it["align"] == "right" and it["bold"] for it in head))
+        self.assertEqual(head[5]["text"], "Телефон: +7 701 455 12 30")
+        # дата — ниже текста: перед ней три пустые строки, после неё — строка подписи
+        i = next(k for k, it in enumerate(items) if it.get("text", "").startswith("«"))
+        self.assertTrue(all(it.get("gap") for it in items[i - 3:i]))
+        self.assertIn("Подпись", items[i + 2]["text"])
+        # в PDF шапка — блоком у правого поля: строки начинаются в правой половине листа, не выходят за поле
+        regular, bold = font(PT), font(PT, True)
+        pages, _ = template_layout(items, 150, lambda w, b: (bold if b else regular).getlength(w),
+                                   regular.getlength(" "))
+        rows = pages[0][:6]
+        for y, x0, row, _j, align, _s in rows:
+            self.assertEqual(align, "left")
+            self.assertEqual(x0, W - 2 * M - st.RIGHT_BLOCK)
+            self.assertTrue(all(b for _, b, _ in row))
+            self.assertLessEqual(M + x0 + sum(w for _, _, w in row), W - M + 1)
+
+    def test_director_dative_from_company_settings(self):
+        company = Company.get()
+        company.director_position_dat, company.director_name_dat = "Генеральному директору", "Иванову Ивану Ивановичу"
+        company.save()
+        text = self.client.get(self.tpl_url()).context["text"]
+        self.assertIn("Генеральному директору ТОО «Paramount Buildings»\nИванову Ивану Ивановичу\n", text)
+
+    def test_migration_updates_untouched_application_template(self):
+        import importlib
+        from objects.models import HIRING_APPLICATION_TEMPLATE
+        mig = importlib.import_module("objects.migrations.0010_application_header")
+        from django.apps import apps
+        self.tpl.body = mig.OLD_APPLICATION
+        self.tpl.save()
+        custom = StaffTemplate.objects.create(name="Своё", kind="application", body="Директору\nмой текст")
+        mig.update_application(apps, None)
+        self.tpl.refresh_from_db()
+        custom.refresh_from_db()
+        self.assertEqual(self.tpl.body, HIRING_APPLICATION_TEMPLATE)
+        self.assertEqual(custom.body, "Директору\nмой текст")
 
     def test_card_has_create_application_button(self):
         r = self.client.get(reverse("object_staff_card", args=[self.obj.pk, self.w.pk]))
@@ -73,9 +118,10 @@ class StaffFlowTests(TestCase):
     def test_form_autofills_employee_data_without_stamp(self):
         r = self.client.get(self.tpl_url())
         text = r.context["text"]
-        for part in ("от Жумабаев Ерлан Серикович", "ИИН: 880412300517", "Адрес проживания: г. Астана, ул. Абая, 10",
+        for part in ('<div align="right">\nДиректору ТОО «Paramount Buildings»\nБалтаеву Нурбеку Шарипжанулы\n'
+                     "от Жумабаева Ерлана Сериковича\nИИН: 880412300517", "Адрес проживания: г. Астана, ул. Абая, 10",
                      "Телефон: +7 701 455 12 30", "в ТОО «Paramount Buildings» на должность Каменщик с 01.12.2026",
-                     "на строительном объекте ЖК Атлант, расположенном в городе Астана", "Балтаев Н. Ш."):
+                     "на строительном объекте ЖК Атлант, расположенном в городе Астана"):
             self.assertIn(part, text)
         self.assertContains(r, "Создать заявление")
         self.assertNotContains(r, 'id="pbUseSign" checked')
