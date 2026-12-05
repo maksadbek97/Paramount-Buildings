@@ -33,7 +33,7 @@ class DocumentForm(StaffMixin, forms.ModelForm):
             ("Приказ", "Только административные и организационные приказы, без кадровых.",
              ["subtype", "title", "doc_date", "construction_object", "summary"]),
             ("Исполнение", "Пункты приказа превращаются в поручения после регистрации.",
-             ["responsible", "due_date", "priority", "signer"]),
+             ["author", "responsible", "due_date", "priority", "signer"]),
             ("Регистрация", "", ["case", "keywords", "file", "confidential"]),
         ],
         "incoming": [
@@ -63,10 +63,18 @@ class DocumentForm(StaffMixin, forms.ModelForm):
             ("Сумма", "", ["amount", "currency", "vat", "paid"]),
             ("Сроки", "Система напомнит об окончании договора и гарантии.",
              ["valid_from", "valid_until", "guarantee_until", "due_date"]),
-            ("Ответственные", "", ["responsible", "signer", "case", "file"]),
+            ("Ответственные", "", ["author", "responsible", "signer", "case", "file"]),
+        ],
+        "universal": [
+            ("Документ", "Свободный документ: любой заголовок и текст. Слова в двойных звёздочках — жирным.",
+             ["letterhead", "title", "counterparty", "doc_date", "summary"]),
+            ("Подпись и исполнитель", "Подпись и печать — галочками в предпросмотре, там же их можно передвинуть.",
+             ["author", "signer", "construction_object", "department"]),
+            ("Регистрация", "Номер присвоится при создании.", ["case", "confidential"]),
         ],
     }
     WIDE = {"title", "summary", "resolution"}
+    LETTERHEAD = [("blank", "На фирменном бланке"), ("plain", "Без бланка (чистый лист)")]
 
     class Meta:
         model = Document
@@ -77,9 +85,14 @@ class DocumentForm(StaffMixin, forms.ModelForm):
         widgets = {"summary": forms.Textarea(attrs={"rows": 4}), "resolution": forms.Textarea(attrs={"rows": 2})}
         labels = {"counterparty": "Контрагент"}
 
-    def __init__(self, *args, kind="other", **kwargs):
+    def __init__(self, *args, kind="other", executor=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.kind = kind
+        if kind == "universal":
+            stamp = self.instance.stamp or {}
+            self.fields["letterhead"] = forms.ChoiceField(
+                label="Оформление", choices=self.LETTERHEAD, widget=forms.RadioSelect,
+                initial="plain" if stamp.get("blank") is False else "blank")
         sets = self.KIND_SETS.get(kind) or [("Документ", "", self.COMMON)]
         used = {n for _, _, names in sets for n in names}
         for name in list(self.fields):
@@ -88,6 +101,13 @@ class DocumentForm(StaffMixin, forms.ModelForm):
         self.fieldsets = sets
         self.wide = self.WIDE
         self._setup()
+        if "author" in self.fields:  # исполнитель — кто подготовил документ («Исп.» внизу письма)
+            f = self.fields["author"]
+            f.label = "Исполнитель"
+            f.help_text = "Кто подготовил документ. По умолчанию — вы."
+            f.empty_label = "— выберите исполнителя —"
+            if not self.instance.pk and executor and not self.initial.get("author"):
+                self.initial["author"] = executor.pk
         if "contract" in self.fields:
             self.fields["contract"].queryset = Document.objects.filter(kind="contract").order_by("-doc_date")
         if "parent" in self.fields:
@@ -108,12 +128,24 @@ class DocumentForm(StaffMixin, forms.ModelForm):
                                "responsible": "Исполнитель"},
                   "outgoing": {"counterparty": "Адресат", "title": "Тема"},
                   "order": {"subtype": "Вид приказа", "summary": "Основание и текст", "responsible": "Контролирует"},
-                  "contract": {"title": "Предмет договора (кратко)", "summary": "Предмет и условия"}}
+                  "contract": {"title": "Предмет договора (кратко)", "summary": "Предмет и условия"},
+                  "universal": {"title": "Заголовок", "counterparty": "Кому (необязательно)",
+                                "summary": "Текст документа", "signer": "Подписант"}}
         for name, label in labels.get(kind, {}).items():
             if name in self.fields:
                 self.fields[name].label = label
         if kind == "incoming":
             self.fields["counterparty"].required = True
+        if kind == "universal":
+            if not self.instance.pk and not self.initial.get("signer"):  # подписант по умолчанию — директор
+                from company.models import Company
+                director = Company.objects.filter(director__isnull=False).values_list("director", flat=True).first()
+                if director:
+                    self.initial["signer"] = director
+            self.fields["summary"].required = True
+            self.fields["summary"].widget.attrs["rows"] = 10
+            self.fields["summary"].help_text = "Каждый абзац с новой строки."
+            self.fields["counterparty"].help_text = "Организация и должность — встанет справа вверху, как в письме."
         if kind == "contract":
             self.fields["counterparty"].required = True
             self.fields["amount"].required = True
@@ -131,6 +163,8 @@ class DocumentForm(StaffMixin, forms.ModelForm):
         doc.direction = {"incoming": "in", "outgoing": "out"}.get(self.kind, "internal")
         if not doc.pk:
             doc.status = "registering" if self.kind == "incoming" else "draft"
+        if self.kind == "universal":
+            doc.stamp = {**(doc.stamp or {}), "blank": self.cleaned_data.get("letterhead") != "plain"}
         if commit:
             doc.save()
             self.save_m2m()

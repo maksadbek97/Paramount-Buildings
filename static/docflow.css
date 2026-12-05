@@ -34,6 +34,7 @@
 .dic.dk-order { background: #EDE9FE; color: #5B3FC4; }
 .dic.dk-contract { background: #FFF4E0; color: #C77700; }
 .dic.dk-internal { background: #E8ECF5; color: var(--navy); }
+.dic.dk-universal { background: #E6F6EF; color: #1F7A55; }
 .dic.dk-seal { background: #E8EEFB; color: #244AAA; }
 
 .fchip[hidden] { display: none; }
@@ -344,7 +345,8 @@ code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-weight: 700;
   .df-create { flex: none; }
   .df-create summary { justify-content: center; height: 44px; }
   .df-create .dd-menu { position: fixed; left: 10px; right: 10px; top: auto; bottom: calc(80px + env(safe-area-inset-bottom)); min-width: 0; max-height: 70vh; overflow: auto; }
-  .df-letter { min-height: 44px; }
+  .df-letter { min-height: 44px; justify-content: center; }
+  .df-universal { grid-column: 1 / -1; }
   .df-tabs { margin: 0 -14px 14px; padding: 0 10px; }
   .df-tabs a { padding: 11px 9px 9px; font-size: 13px; }
   .df-quick { grid-template-columns: 1fr 1fr; }

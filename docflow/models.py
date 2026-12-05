@@ -262,6 +262,7 @@ class Document(models.Model):
         INTERNAL = "internal", "Внутренний документ"
         CONTRACT = "contract", "Договор"
         ACT = "act", "Акт"
+        UNIVERSAL = "universal", "Универсальный документ"
         OTHER = "other", "Прочий документ"
 
     class Direction(models.TextChoices):

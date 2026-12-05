@@ -11,7 +11,7 @@ from staff.models import Employee
 from .models import Approval, ArchiveRecord, CaseFile, DocEvent, Document, Journal, Seal
 
 JOURNAL_FOR = {"incoming": "incoming", "outgoing": "outgoing", "order": "order", "contract": "contract",
-               "internal": "internal"}
+               "internal": "internal", "universal": "internal"}
 
 
 class ActionError(Exception):
