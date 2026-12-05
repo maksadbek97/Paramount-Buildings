@@ -22,12 +22,17 @@ FONTS = {
            "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"],
 }
+ITALIC = ["C:/Windows/Fonts/ariali.ttf", "/usr/share/fonts/truetype/msttcorefonts/Arial_Italic.ttf",
+          "/System/Library/Fonts/Supplemental/Arial Italic.ttf", "/Library/Fonts/Arial Italic.ttf",
+          "/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf",
+          "/usr/share/fonts/truetype/liberation2/LiberationSans-Italic.ttf",
+          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Oblique.ttf"]
 PT12 = 25  # 12 pt при 150 dpi (страница A4 = 1240 × 1754 точек)
 NAVY, GRAY, ACCENT = (11, 31, 77), (110, 120, 140), (0, 160, 230)
 
 
-def font(size, bold=False):
-    for p in FONTS[bold]:
+def font(size, bold=False, italic=False):
+    for p in (ITALIC if italic and not bold else []) + FONTS[bold]:
         if Path(p).exists():
             return ImageFont.truetype(p, size)
     return ImageFont.load_default(size)

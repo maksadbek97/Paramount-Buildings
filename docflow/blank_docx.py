@@ -37,9 +37,9 @@ def _text(xml):
     return "".join(re.findall(r"<w:t(?:\s[^>]*)?>([^<]*)</w:t>", xml))
 
 
-def _run(text, bold=False, size=24):
+def _run(text, bold=False, size=24, italic=False):
     rpr = (f'<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>{"<w:b/><w:bCs/>" if bold else ""}'
-           f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr>')
+           f'{"<w:i/><w:iCs/>" if italic else ""}<w:sz w:val="{size}"/><w:szCs w:val="{size}"/></w:rPr>')
     parts = []
     for i, chunk in enumerate(text.split("\t")):
         if i:
@@ -49,7 +49,7 @@ def _run(text, bold=False, size=24):
     return "".join(parts)
 
 
-def _p(lines=("",), bold=False, size=24, jc=None, left=-851, first=None, tab_right=False, after=0):
+def _p(lines=("",), bold=False, size=24, jc=None, left=-851, first=None, tab_right=False, after=0, italic=False):
     lines = [lines] if isinstance(lines, str) else list(lines)
     ppr = "<w:pPr>"
     if tab_right:
@@ -64,7 +64,7 @@ def _p(lines=("",), bold=False, size=24, jc=None, left=-851, first=None, tab_rig
         if i:
             runs.append("<w:r><w:br/></w:r>")
         # **так** в тексте — жирным, сами звёздочки в документ не попадают
-        runs += [_run(seg, bold or k % 2 == 1, size) for k, seg in enumerate(line.split("**"))]
+        runs += [_run(seg, bold or k % 2 == 1, size, italic) for k, seg in enumerate(line.split("**"))]
     return f"<w:p>{ppr}{''.join(runs)}</w:p>"
 
 
@@ -209,12 +209,32 @@ def _executor(xml, executor, phone, blank_number=""):
             t = f"Тел: {phone}" if phone else "Тел:"
         return m.group(1) + escape(t) + m.group(3)
     xml = re.sub(r"(<w:t(?:\s[^>]*)?>)([^<]*)(</w:t>)", repl, xml)
-    return _pt12(xml) if "Исп:" in xml else xml
+    return _exec_style(xml) if "Исп:" in xml else xml
 
 
-def _pt12(xml):
-    """Весь текст документа — 12 pt (w:sz в полупунктах)."""
-    return re.sub(r'(<w:sz(?:Cs)? w:val=")\d+(")', r"\g<1>24\2", xml)
+EXEC_SZ = 22  # «Исп: … Тел: …» — 11 pt (w:sz в полупунктах) курсивом
+
+
+def _sz(xml, size):
+    return re.sub(r'(<w:sz(?:Cs)? w:val=")\d+(")', rf"\g<1>{size}\2", xml)
+
+
+def _italic(xml):
+    def one(m):
+        r = m.group(0)
+        if "<w:i/>" in r:
+            return r
+        return re.sub(r"^(<w:rPr>(?:<w:rStyle [^>]*/>)?(?:<w:rFonts [^>]*/>)?(?:<w:b/>)?(?:<w:bCs/>)?)",
+                      r"\1<w:i/><w:iCs/>", r)
+    return re.sub(r"<w:rPr>.*?</w:rPr>", one, xml, flags=re.S)
+
+
+def _exec_style(xml):
+    """Надписи бланка — 12 pt, а надпись исполнителя «Исп: … Тел: …» — 11 pt курсивом."""
+    def box(m):
+        t = m.group(0)
+        return _italic(_sz(t, EXEC_SZ)) if "Исп:" in t else t
+    return re.sub(r"<w:txbxContent>.*?</w:txbxContent>", box, _sz(xml, 24), flags=re.S)
 
 
 def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraphs, signer_pos="", signer_name="",
@@ -240,7 +260,8 @@ def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraph
             out.append(_blank_no(blank_number))
         if not letterhead and (executor or executor_phone):
             out += [_p(), _p([x for x in (f"Исп: {executor}" if executor else "",
-                                          f"Тел: {executor_phone}" if executor_phone else "") if x])]
+                                          f"Тел: {executor_phone}" if executor_phone else "") if x],
+                              size=EXEC_SZ, italic=True)]
         return "".join(out)
     return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes, letterhead)
 

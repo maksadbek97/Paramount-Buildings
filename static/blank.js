@@ -9,7 +9,8 @@
   var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
   var DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-  function font(size, bold) { return (bold ? 'bold ' : '') + size + 'px ' + FONT; }
+  function font(size, bold, italic) { return (italic ? 'italic ' : '') + (bold ? 'bold ' : '') + size + 'px ' + FONT; }
+  var EXEC_PT = 23; // строка исполнителя «Исп: … Тел: …» — 11 pt курсивом (как EXEC_PT в pdf.py)
 
   function data() {
     var el = document.getElementById('pbBlankData');
@@ -100,8 +101,8 @@
   function fontsReady() { return document.fonts && document.fonts.ready ? document.fonts.ready : Promise.resolve(); }
 
   /* ---------- Рисование страницы ---------- */
-  function text(ctx, t, x, y, size, bold, align, color) {
-    ctx.font = font(size, bold); ctx.fillStyle = color || INK; ctx.textAlign = align || 'left';
+  function text(ctx, t, x, y, size, bold, align, color, italic) {
+    ctx.font = font(size, bold, italic); ctx.fillStyle = color || INK; ctx.textAlign = align || 'left';
     ctx.fillText(t, x, y);
   }
   function letterhead(ctx, d, logo, mark) {
@@ -178,7 +179,6 @@
     });
   }
   function blankNo(ctx, doc) { if (doc.blankNumber) text(ctx, doc.blankNumber, W - M, H - 112, PT, false, 'right'); }
-  function note(ctx, on) { if (on) text(ctx, 'Изображение подписи и печати не является ЭЦП', W - M, H - 66, PT, false, 'right', GRAY); }
 
   // Письмо и универсальный документ; doc.blank === false — чистый лист без шапки бланка (как letterhead=False в pdf.py)
   function drawLetter(ctx, d, doc) {
@@ -198,9 +198,8 @@
     text(ctx, doc.signerName || '', W - M, y, PT, true, 'right');
     signAndSeal(ctx, d, y, doc);
     if (!plainSheet) blankNo(ctx, doc);
-    if (doc.executor) text(ctx, 'Исп: ' + doc.executor, M, H - 150, PT);
-    if (doc.executorPhone) text(ctx, 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, ''), M, H - 112, PT);
-    note(ctx, doc.sign || doc.seal);
+    if (doc.executor) text(ctx, 'Исп: ' + doc.executor, M, H - 150, EXEC_PT, false, 'left', INK, true);
+    if (doc.executorPhone) text(ctx, 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, ''), M, H - 112, EXEC_PT, false, 'left', INK, true);
   }
   function drawOrder(ctx, d, doc) {
     var y = letterhead(ctx, d, doc._logo, doc._mark) + 30;
@@ -215,7 +214,6 @@
     text(ctx, doc.signerName || '', W - M, y, PT, true, 'right');
     signAndSeal(ctx, d, y, doc);
     blankNo(ctx, doc);
-    note(ctx, doc.sign || doc.seal);
   }
 
   function draw(canvas, doc, scale) {
@@ -273,8 +271,9 @@
     }
     return out;
   }
-  function run(t, bold) {
-    var rpr = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>' + (bold ? '<w:b/><w:bCs/>' : '') + '<w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>';
+  function run(t, bold, italic, size) {
+    size = size || 24;
+    var rpr = '<w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>' + (bold ? '<w:b/><w:bCs/>' : '') + (italic ? '<w:i/><w:iCs/>' : '') + '<w:sz w:val="' + size + '"/><w:szCs w:val="' + size + '"/></w:rPr>';
     return String(t).split('\t').map(function (chunk, i) {
       return (i ? '<w:r>' + rpr + '<w:tab/></w:r>' : '') + (chunk ? '<w:r>' + rpr + '<w:t xml:space="preserve">' + xesc(chunk) + '</w:t></w:r>' : '');
     }).join('');
@@ -286,7 +285,7 @@
       '<w:ind w:left="' + (o.left === undefined ? -851 : o.left) + '"' + (o.first ? ' w:firstLine="' + o.first + '"' : '') + '/>' +
       (o.jc ? '<w:jc w:val="' + o.jc + '"/>' : '') + '</w:pPr>';
     return '<w:p>' + ppr + lines.map(function (l, i) {
-      return (i ? '<w:r><w:br/></w:r>' : '') + String(l).split('**').map(function (seg, k) { return run(seg, o.bold || k % 2 === 1); }).join('');
+      return (i ? '<w:r><w:br/></w:r>' : '') + String(l).split('**').map(function (seg, k) { return run(seg, o.bold || k % 2 === 1, o.italic, o.size); }).join('');
     }).join('') + '</w:p>';
   }
   function numberDate(doc) { return p(['№ ' + (doc.number || '___________________'), doc.date ? dateWords(doc.date) : '«___» ___________ 20__ г.']); }
@@ -312,7 +311,17 @@
       else if (t.indexOf('Тел:') === 0) t = ph ? 'Тел: ' + ph : 'Тел:';
       return a + xesc(t) + b;
     });
-    return xml.indexOf('Исп:') >= 0 ? xml.replace(/(<w:sz(?:Cs)? w:val=")\d+(")/g, '$124$2') : xml;
+    return xml.indexOf('Исп:') >= 0 ? execStyle(xml) : xml;
+  }
+  // «Исп: … Тел: …» — 11 pt курсивом (как _exec_style в blank_docx.py)
+  function execStyle(xml) {
+    function sz(x, n) { return x.replace(/(<w:sz(?:Cs)? w:val=")\d+(")/g, '$1' + n + '$2'); }
+    function italic(x) {
+      return x.replace(/<w:rPr>(?:(?!<\/w:rPr>)[\s\S])*?<\/w:rPr>/g, function (r) {
+        return /<w:i\/>/.test(r) ? r : r.replace(/^(<w:rPr>(?:<w:rStyle [^>]*\/>)?(?:<w:rFonts [^>]*\/>)?(?:<w:b\/>)?(?:<w:bCs\/>)?)/, '$1<w:i/><w:iCs/>');
+      });
+    }
+    return sz(xml, 24).replace(/<w:txbxContent>[\s\S]*?<\/w:txbxContent>/g, function (t) { return t.indexOf('Исп:') >= 0 ? italic(sz(t, 22)) : t; });
   }
   function letterBody(paras, doc, marks) {
     var plainSheet = doc.blank === false; // без бланка: надписи бланка («Исп.», номер бланка) не берём
@@ -327,7 +336,7 @@
     out.push(p(), p(), withMarks(p((doc.signerPos || '') + '\t' + (doc.signerName || ''), {bold: true, tab: true}), marks));
     if (!plainSheet && doc.blankNumber && !anchored.some(function (x) { return />\s*\d{4,}\s*</.test(x); })) out.push(blankNoPara(doc.blankNumber));
     if (plainSheet && (doc.executor || doc.executorPhone)) {
-      out.push(p(), p([doc.executor ? 'Исп: ' + doc.executor : '', doc.executorPhone ? 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, '') : ''].filter(Boolean)));
+      out.push(p(), p([doc.executor ? 'Исп: ' + doc.executor : '', doc.executorPhone ? 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, '') : ''].filter(Boolean), {italic: true, size: 22}));
     }
     return out.join('');
   }
