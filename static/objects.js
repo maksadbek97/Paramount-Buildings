@@ -234,7 +234,7 @@
   document.addEventListener('click', function (e) {
     var a = e.target.closest('a[data-preview]');
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    var src = a.getAttribute('href') || '', ext = (src.split('?')[0].split('.').pop() || '').toLowerCase();
+    var src = a.getAttribute('href') || '', ext = (a.getAttribute('data-ext') || src.split('?')[0].split('.').pop() || '').toLowerCase();
     if (!dlg) build();
     if (!dlg.showModal) return; // старый браузер — пусть откроется как обычная ссылка
     e.preventDefault();

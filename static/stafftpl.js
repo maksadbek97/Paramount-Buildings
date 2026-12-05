@@ -21,7 +21,9 @@
   /* ---------- Карточка сотрудника на сайте по ссылке: документы, сохранённые в браузере ---------- */
   var slots = $$('[data-st-local]');
   if (slots.length) {
-    var empMatch = /\/staff\/(\d+)\/?(index\.html)?$/.exec(location.pathname), all = load();
+    // новый сотрудник, сохранённый в браузере (static/sitestore.js), — ключ «L:<id записи>»
+    var empMatch = /\/staff\/(\d+|local)\/?(index\.html)?$/.exec(location.pathname), all = load();
+    if (empMatch && window.PBCtx && PBCtx.empKey) empMatch[1] = PBCtx.empKey;
     var mine = empMatch ? all[empMatch[1]] || [] : [];
     slots.forEach(function (box) {
       var kind = box.getAttribute('data-st-local'), card = box.closest('.st-slot');
@@ -49,6 +51,7 @@
   var form = document.getElementById('stTplForm');
   if (!form || !window.PBBlank) return;
   var B = window.PBBlank, D = B.data(), T = D.tpl || {};
+  if (window.PBCtx && PBCtx.empKey) T.employee = PBCtx.empKey;
   var demo = form.hasAttribute('data-demo');
   var tpl = (T.templates || []).filter(function (t) { return t.id === T.current; })[0] || (T.templates || [])[0];
   if (!tpl) return;
@@ -244,13 +247,14 @@
     rec.sign = useSign.checked; rec.seal = useSeal.checked; rec.marks = ed.marks(); rec.author = form.elements.author ? form.elements.author.value : '';
     // для карточки документа, Единого журнала и истории (static/staffflow.js)
     var back0 = $('.form-actions a[href]', form);
-    rec.cardHref = back0 ? back0.href : ''; rec.empName = T.emp_name || ''; rec.objName = T.obj_name || '';
+    rec.cardHref = back0 ? back0.href.split('#')[0] : ''; rec.ctx = window.PBCtx ? PBCtx.hash : ''; rec.empName = T.emp_name || ''; rec.objName = T.obj_name || '';
     rec.objId = String(T.obj_id || ''); rec.kindLabel = T.label || ''; rec.journal = T.journal || ''; rec.who = T.who || '';
     var dd = doc(); dd.marks = ed.marks(); rec.d = dd;
     if (!saved) list.push(rec);
     if (!store(x)) { toast('Не удалось сохранить: в браузере закончилось место.'); return; }
     try { sessionStorage.setItem(TOAST, '«' + tpl.name + '» создан, рег. № ' + (number || '—') + '. Распечатайте его, получите подпись сотрудника и загрузите подписанный скан.'); } catch (err) { /* не важно */ }
     var back = $('.form-actions a[href]', form); // относительная ссылка — сайт по ссылке лежит в подпапке
-    location.href = (back ? back.href : T.card) + (saved ? '' : 'doc/local/#id=' + rec.id);
+    var dest = (back ? back.href.split('#')[0] : T.card) + (saved ? '' : 'doc/local/#id=' + rec.id);
+    location.href = window.PBCtx ? PBCtx.link(dest) : dest;
   });
 })();

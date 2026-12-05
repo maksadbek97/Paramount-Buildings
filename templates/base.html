@@ -61,7 +61,7 @@
     <a href="{% url 'docflow_home' %}" class="{% if n|slice:':7' == 'docflow' %}active{% endif %}">{% icon 'file' %}Документы</a>
     <a href="{% url 'finance_home' %}" class="{% if n|slice:':7' == 'finance' or n == 'transaction_create' %}active{% endif %}">{% icon 'wallet' %}Финансы</a>
   </nav>
-  <div class="side-note">Остальные разделы подключаются по очереди, по мере готовности.</div>
+  <div class="side-note">{% if DEMO %}Сайт по ссылке: всё, что вы сохраняете, хранится в этом браузере. Копия данных — в меню пользователя.{% else %}Остальные разделы подключаются по очереди, по мере готовности.{% endif %}</div>
 </aside>
 <nav class="mnav" aria-label="Разделы">
   <a href="{% url 'dashboard' %}" class="{% if n == 'dashboard' %}active{% endif %}">{% icon 'home' 22 %}<span>Главная</span></a>
@@ -79,6 +79,7 @@
 </main>
 
 
+{% if DEMO %}<script src="{% asset 'sitestore.js' %}"></script>{% endif %}
 {% if user.is_authenticated %}{{ pb_state|safe }}{% endif %}
 <script src="{% asset 'userstate.js' %}"></script>
 <script>
@@ -123,17 +124,6 @@ document.addEventListener('click', function (e) {
 {% if DEMO %}<template id="pbIcons">{% for i, _ in "inbox:,send:,stamp:,contract:,clipboard:,file:,edit:,folder:,table:,layers:,clock:,x:,download:"|pairs %}<i data-i="{{ i }}">{% icon i 16 %}</i>{% endfor %}</template>
 <script src="{% asset 'docstore.js' %}" defer></script>{% endif %}
 <script src="{% asset 'docflow.js' %}" defer></script>
-{% if DEMO %}<script>
-// «Документы» сохраняют все правки в браузере (static/docstore.js), «Финансы» — в static/fingrid.js.
-if (location.pathname.indexOf('/documents/') < 0) document.querySelectorAll('form[method=post]:not([data-local])').forEach(function (f) {
-  f.addEventListener('submit', function (e) {
-    e.preventDefault();
-    var t = document.createElement('div'); t.className = 'toast';
-    t.textContent = /logout/.test(f.getAttribute('action')) ? 'На сайте по ссылке вход и выход не нужны.' : 'На сайте по ссылке эта форма не сохраняет запись. В «Документах» и «Финансах» все правки сохраняются.';
-    document.querySelector('main').prepend(t); window.scrollTo({top: 0, behavior: 'smooth'});
-  });
-});
-</script>{% endif %}
 </body>
 {% endwith %}
 </html>

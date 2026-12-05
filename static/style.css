@@ -939,3 +939,10 @@ tr[hidden] { display: none !important; }
 .pb-draft { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px;
   border-radius: 10px; background: #FFF7E0; color: #7A5300; font-size: 14px; }
 .pb-draft span { flex: 1 1 220px; }
+/* Сайт по ссылке: копия данных браузера в меню пользователя (static/sitestore.js) */
+.pb-ss-menu { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); margin: 4px 0; padding: 4px 0; }
+.pb-ss-menu .nh { padding: 6px 12px 2px; color: var(--gray); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .3px; }
+.picker .drop .pb-ss-imp { display: flex; align-items: center; padding: 10px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 14.5px; color: var(--navy); }
+.picker .drop .pb-ss-imp:hover { background: var(--sky); }
+.pb-ss-panel .doclist li { align-items: flex-start; }
+.pb-ss-panel .st-doc-a { margin-top: 6px; }
