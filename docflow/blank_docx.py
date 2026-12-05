@@ -124,9 +124,15 @@ def _blank_no(number):
             f'{_run(number)}</w:p>')
 
 
-def _rebuild(blank_bytes, build, images=None, boxes=None):
+def plain_sect(sect):
+    """Раздел без колонтитулов бланка (шапка, логотип, водяной знак) — документ на чистом листе."""
+    return re.sub(r"<w:(?:header|footer)Reference\b[^>]*/>", "", sect)
+
+
+def _rebuild(blank_bytes, build, images=None, boxes=None, letterhead=True):
     """Пересобрать DOCX: build(paragraphs, marks) -> новое тело (без sectPr).
-    images: {"sign": png, "seal": png} — образцы, marks: готовые вставки для строки подписи."""
+    images: {"sign": png, "seal": png} — образцы, marks: готовые вставки для строки подписи.
+    letterhead=False — без шапки бланка: колонтитулы отключаются, остаются поля страницы и шрифты."""
     src = zipfile.ZipFile(io.BytesIO(blank_bytes))
     xml = src.read("word/document.xml").decode("utf-8")
     rels = src.read("word/_rels/document.xml.rels").decode("utf-8")
@@ -145,7 +151,7 @@ def _rebuild(blank_bytes, build, images=None, boxes=None):
     b0 = xml.index("<w:body>") + len("<w:body>")
     sect = xml.rindex("<w:sectPr")
     body = build(_top_paragraphs(xml[b0:sect]), marks)
-    xml = xml[:b0] + body + xml[sect:]
+    xml = xml[:b0] + body + (xml[sect:] if letterhead else plain_sect(xml[sect:]))
     changed = {"word/document.xml": xml, "word/_rels/document.xml.rels": rels, "[Content_Types].xml": types}
     for name in src.namelist():
         if re.fullmatch(r"word/header\d+\.xml", name):
@@ -213,9 +219,14 @@ def _pt12(xml):
 
 def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraphs, signer_pos="", signer_name="",
                 attachments=(), executor="", executor_phone="", sign_png=None, seal_png=None, blank_number="",
-                boxes=None):
+                boxes=None, letterhead=True):
+    if not letterhead:
+        blank_number = ""
+
     def build(paras, marks):
         keep = [_executor(x, executor, executor_phone, blank_number) for x in _anchored(paras)]
+        if not letterhead:  # без бланка надписи бланка не нужны — «Исп.» и телефон пишем обычными строками внизу
+            keep = []
         # надпись «Исп.» привязана к абзацу под номером — ставим её туда же, как на бланке
         out = [_number_date(number, date_text), *keep, _p()]
         out.append(_p(addressee.split("\n"), bold=True, left=4600))
@@ -227,8 +238,11 @@ def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraph
         out += [_p(), _p(), _with_marks(_p(f"{signer_pos}\t{signer_name}", bold=True, tab_right=True), marks)]
         if blank_number and not any(re.search(r">\s*\d{4,}\s*<", x) for x in _anchored(paras)):
             out.append(_blank_no(blank_number))
+        if not letterhead and (executor or executor_phone):
+            out += [_p(), _p([x for x in (f"Исп: {executor}" if executor else "",
+                                          f"Тел: {executor_phone}" if executor_phone else "") if x])]
         return "".join(out)
-    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes)
+    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes, letterhead)
 
 
 def order_docx(blank_bytes, *, number, date_text, title, basis, points, signer_pos="", signer_name="",

@@ -326,15 +326,17 @@ def _number_line(d, x, y, number, date_text):
 
 
 SUBJECT_TOP = 150  # от строки номера до темы письма (номер, дата, пустая строка)
+PLAIN_TOP = 150  # документ без бланка: первая строка — от верхнего поля листа
 
 
 def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signer_pos="", signer_name="",
                sign=False, seal=False, attachments=(), executor="", executor_phone="", sign_img=None, seal_img=None,
-               blank_number="", boxes=None):
-    """Исходящее письмо на фирменном бланке Paramount (как «бланк для ПИСЬМА»)."""
+               blank_number="", boxes=None, letterhead=True):
+    """Исходящее письмо на фирменном бланке Paramount (как «бланк для ПИСЬМА»).
+    letterhead=False — тот же документ на чистом листе, без шапки и номера бланка (универсальный документ)."""
     img = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(img)
-    y = _letterhead(img, d, company)
+    y = _letterhead(img, d, company) if letterhead else PLAIN_TOP
     _number_line(d, M, y, number, date_text)
     ay = y
     for row in wrap(plain(addressee), font(PT, True), 470):
@@ -359,7 +361,7 @@ def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signe
     d.text((W - M, y), signer_name, font=font(PT, True), fill=INK, anchor="ra")
     _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img, boxes)
     _executor(d, executor, executor_phone)
-    _blank_number(d, blank_number)
+    _blank_number(d, blank_number if letterhead else "")
     _blank_note(d, "Изображение подписи и печати не является ЭЦП" if (sign or seal) else "")
     return _save(img)
 

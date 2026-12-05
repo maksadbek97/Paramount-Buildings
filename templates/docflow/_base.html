@@ -15,6 +15,7 @@
         <a href="{% url 'docflow_task_new' %}"><span class="df-mi">{% icon 'task' 18 %}</span><span><b>Поручение</b><small>Исполнитель, срок, контролёр</small></span></a>
       </div>
     </details>
+    <a class="btn btn-ghost df-letter df-universal" href="{% url 'docflow_new' 'universal' %}" title="Свободный документ: с бланком или без, подпись и печать — по желанию">{% icon 'file' 18 %}<span>Универсальный документ</span></a>
     <a class="btn btn-primary df-letter" href="{% url 'docflow_letter' %}">{% icon 'mail' 18 %}<span>Письмо на бланке</span></a>
   </div>
 </div>

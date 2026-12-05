@@ -3,7 +3,7 @@
    берём файл утверждённого бланка (шапка, логотип, водяной знак) и подставляем в тело номер, дату и текст.
    Весь текст документа — Arial 12 pt. Работает и в статической демо-версии, без сервера. */
 (function () {
-  var W = 1240, H = 1754, M = 88, PT = 25, HEAD = 16, LH = 38, SUBJECT_TOP = 150;
+  var W = 1240, H = 1754, M = 88, PT = 25, HEAD = 16, LH = 38, SUBJECT_TOP = 150, PLAIN_TOP = 150;
   var INK = 'rgb(40,48,66)', SEAL = 'rgb(36,74,170)', LINE = 'rgb(47,74,110)', GRAY = 'rgb(110,120,140)';
   var FONT = 'Arial, "Liberation Sans", Helvetica, sans-serif';
   var MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
@@ -180,8 +180,9 @@
   function blankNo(ctx, doc) { if (doc.blankNumber) text(ctx, doc.blankNumber, W - M, H - 112, PT, false, 'right'); }
   function note(ctx, on) { if (on) text(ctx, 'Изображение подписи и печати не является ЭЦП', W - M, H - 66, PT, false, 'right', GRAY); }
 
+  // Письмо и универсальный документ; doc.blank === false — чистый лист без шапки бланка (как letterhead=False в pdf.py)
   function drawLetter(ctx, d, doc) {
-    var y = letterhead(ctx, d, doc._logo, doc._mark), ay = y;
+    var plainSheet = doc.blank === false, y = plainSheet ? PLAIN_TOP : letterhead(ctx, d, doc._logo, doc._mark), ay = y;
     numberLine(ctx, M, y, doc.number, doc.date);
     wrap(ctx, plain(doc.addressee), font(PT, true), 470).forEach(function (row) { text(ctx, row, W - M - 470, ay, PT, true); ay += LH; });
     y = Math.max(y + SUBJECT_TOP, ay + 50); // тема — с отступом от номера, даты и адресата
@@ -196,7 +197,7 @@
     text(ctx, doc.signerPos || '', M, y, PT, true);
     text(ctx, doc.signerName || '', W - M, y, PT, true, 'right');
     signAndSeal(ctx, d, y, doc);
-    blankNo(ctx, doc);
+    if (!plainSheet) blankNo(ctx, doc);
     if (doc.executor) text(ctx, 'Исп: ' + doc.executor, M, H - 150, PT);
     if (doc.executorPhone) text(ctx, 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, ''), M, H - 112, PT);
     note(ctx, doc.sign || doc.seal);
@@ -314,7 +315,8 @@
     return xml.indexOf('Исп:') >= 0 ? xml.replace(/(<w:sz(?:Cs)? w:val=")\d+(")/g, '$124$2') : xml;
   }
   function letterBody(paras, doc, marks) {
-    var anchored = paras.filter(function (x) { return /<w:drawing|<w:pict|<mc:AlternateContent/.test(x); });
+    var plainSheet = doc.blank === false; // без бланка: надписи бланка («Исп.», номер бланка) не берём
+    var anchored = plainSheet ? [] : paras.filter(function (x) { return /<w:drawing|<w:pict|<mc:AlternateContent/.test(x); });
     var keep = anchored.map(function (x) { return executorBox(x, doc.executor, (doc.executorPhone || '').replace(/[\s-]/g, ''), doc.blankNumber); });
     var out = [numberDate(doc)].concat(keep, [p(), p(String(doc.addressee || '').split('\n'), {bold: true, left: 4600}), p(), p(doc.subject || '', {bold: true, jc: 'center', left: -851}), p()]);
     (doc.paragraphs || []).forEach(function (t) { if (t.trim()) out.push(p(t, {jc: 'both', first: 709, after: 60})); });
@@ -323,7 +325,10 @@
       doc.attachments.forEach(function (a, i) { out.push(p((i + 1) + '. ' + a)); });
     }
     out.push(p(), p(), withMarks(p((doc.signerPos || '') + '\t' + (doc.signerName || ''), {bold: true, tab: true}), marks));
-    if (doc.blankNumber && !anchored.some(function (x) { return />\s*\d{4,}\s*</.test(x); })) out.push(blankNoPara(doc.blankNumber));
+    if (!plainSheet && doc.blankNumber && !anchored.some(function (x) { return />\s*\d{4,}\s*</.test(x); })) out.push(blankNoPara(doc.blankNumber));
+    if (plainSheet && (doc.executor || doc.executorPhone)) {
+      out.push(p(), p([doc.executor ? 'Исп: ' + doc.executor : '', doc.executorPhone ? 'Тел: ' + doc.executorPhone.replace(/[\s-]/g, '') : ''].filter(Boolean)));
+    }
     return out.join('');
   }
   function orderBody(paras, doc, marks) {
@@ -376,7 +381,9 @@
         }
         var b0 = xml.indexOf('<w:body>') + 8, sect = xml.lastIndexOf('<w:sectPr');
         var paras = topParagraphs(xml.slice(b0, sect));
-        xml = xml.slice(0, b0) + (doc.kind === 'order' ? orderBody : letterBody)(paras, doc, marks) + xml.slice(sect);
+        var tail = xml.slice(sect);
+        if (doc.blank === false) tail = tail.replace(/<w:(?:header|footer)Reference\b[^>]*\/>/g, ''); // чистый лист: без шапки бланка
+        xml = xml.slice(0, b0) + (doc.kind === 'order' ? orderBody : letterBody)(paras, doc, marks) + tail;
         zip.file('word/document.xml', xml); zip.file('word/_rels/document.xml.rels', rels); zip.file('[Content_Types].xml', types);
         var sectPr = xml.slice(xml.lastIndexOf('<w:sectPr'));
         return Promise.all(Object.keys(zip.files).filter(function (n) { return /^word\/header\d+\.xml$/.test(n); }).map(function (n) {
@@ -470,12 +477,17 @@
   window.PBBlank = {draw: draw, editor: editor, pdfBlob: pdfBlob, docxBlob: docxBlob, data: data, shortName: shortName,
                     orderText: orderText, dateWords: dateWords};
 
-  /* ---------- Новый приказ: предпросмотр и скачивание того приказа, что заполнен в форме ---------- */
-  var form = document.querySelector('form[data-blank="order"]');
+  /* ---------- Новый приказ и универсальный документ: предпросмотр и скачивание того, что заполнено в форме ---------- */
+  var form = document.querySelector('form[data-blank="order"], form[data-blank="universal"]');
   if (!form) return;
+  var universal = form.getAttribute('data-blank') === 'universal';
   var box = document.getElementById('pbOrder'), canvas = document.getElementById('pbOrderCanvas');
   var urls = [];
-  function field(n) { var el = form.elements[n]; return el ? el.value : ''; }
+  function field(n) {
+    var el = form.elements[n]; if (!el) return '';
+    if (el.length && !el.tagName) { for (var i = 0; i < el.length; i++) if (el[i].checked) return el[i].value; return ''; } // радиокнопки
+    return el.value;
+  }
   // Подпись и печать приказа: галочки и места из предпросмотра уходят в форму скрытыми полями
   var useSign = document.getElementById('pbUseSign'), useSeal = document.getElementById('pbUseSeal');
   function hidden(name, value) {
@@ -497,27 +509,40 @@
             sign: !useSign || useSign.checked, seal: !useSeal || useSeal.checked,
             signerId: field('signer') || d.director_id || ''};
   }
+  // Универсальный документ: раскладка письма, бланк — по выбору, «Исп:» — выбранный исполнитель
+  function universalDoc() {
+    var d = data(), s = d.signers && d.signers[field('signer')] || d.director || ['Директор', ''];
+    var iso = field('doc_date'), dt = /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso.split('-').reverse().join('.') : iso;
+    var ex = (d.people || {})[field('author')] || ['', ''], blank = field('letterhead') !== 'plain';
+    return {kind: 'universal', blank: blank, number: d.number || '', blankNumber: blank ? d.blank_number || '' : '', date: dt,
+            addressee: field('counterparty').trim(), subject: field('title').trim(),
+            paragraphs: field('summary').split('\n').map(function (x) { return x.trim(); }).filter(Boolean),
+            signerPos: s[0], signerName: s[1], executor: ex[0], executorPhone: ex[1],
+            sign: !useSign || useSign.checked, seal: !useSeal || useSeal.checked,
+            signerId: field('signer') || d.director_id || ''};
+  }
+  function formDoc() { var doc = universal ? universalDoc() : orderDoc(); doc.title = doc.title || doc.subject; return doc; }
   function link(id, blob, name) {
     var a = document.getElementById(id); if (!a) return;
     var u = URL.createObjectURL(blob); urls.push(u);
     a.href = u; if (name) a.setAttribute('download', name);
   }
-  var ed = editor(canvas.parentNode, canvas, orderDoc, hidden('marks'), function () { files(); });
+  var ed = editor(canvas.parentNode, canvas, formDoc, hidden('marks'), function () { files(); });
   var filesTimer = 0;
   function files() { clearTimeout(filesTimer); filesTimer = setTimeout(build, 250); }
   function build() {
-    var doc = orderDoc(); doc.marks = ed.marks();
+    var doc = formDoc(); doc.marks = ed.marks();
     if (!doc.title) return;
     ['pbOrderPdf', 'pbOrderDocx', 'pbOrderPrint'].forEach(function (id) { var a = document.getElementById(id); a.removeAttribute('href'); a.hidden = false; });
     urls.forEach(function (u) { URL.revokeObjectURL(u); }); urls = [];
-    var name = ('Приказ — ' + doc.title.slice(0, 60)).replace(/[\\/:*?"<>|]+/g, ' ');
+    var name = ((universal ? '' : 'Приказ — ') + doc.title.slice(0, 60)).replace(/[\\/:*?"<>|]+/g, ' ');
     pdfBlob(doc).then(function (b) { link('pbOrderPdf', b, name + '.pdf'); link('pbOrderPrint', b); });
     docxBlob(doc, (document.getElementById('pbAssets') || {getAttribute: function () { return ''; }}).getAttribute('data-docx-src')).then(function (b) { link('pbOrderDocx', b, name + '.docx'); })
       .catch(function (e) { var a = document.getElementById('pbOrderDocx'); if (a) a.hidden = true; });
   }
   function show() {
-    var doc = orderDoc(), err = document.getElementById('pbOrderErr');
-    if (!doc.title) { err.hidden = false; err.textContent = 'Заполните «Название / тема» — оно попадёт в приказ.'; box.hidden = false; box.scrollIntoView({behavior: 'smooth'}); return; }
+    var doc = formDoc(), err = document.getElementById('pbOrderErr');
+    if (!doc.title) { err.hidden = false; err.textContent = universal ? 'Заполните «Заголовок» — он попадёт в документ.' : 'Заполните «Название / тема» — оно попадёт в приказ.'; box.hidden = false; box.scrollIntoView({behavior: 'smooth'}); return; }
     err.hidden = true; box.hidden = false;
     ed.redraw().then(function () { box.scrollIntoView({behavior: 'smooth', block: 'start'}); });
     build();

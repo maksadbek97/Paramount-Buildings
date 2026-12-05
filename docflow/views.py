@@ -34,7 +34,9 @@ CREATE = [("letter", "Письмо на фирменном бланке", "Ге�
           ("order", "Приказ", "Организационный, по объекту, комиссия", "stamp"),
           ("outgoing", "Исходящее письмо", "Без бланка: загрузить готовый файл", "send"),
           ("contract", "Договор", "С заказчиком, поставщиком, субподрядчиком", "contract"),
-          ("internal", "Внутренний документ", "Служебная записка, протокол", "file")]
+          ("internal", "Внутренний документ", "Служебная записка, протокол", "file"),
+          ("universal", "Универсальный документ", "Любой текст: с бланком или без, подпись и печать — по желанию",
+           "file")]
 
 GROUPS = [("work", "В работе"), ("approval", "На согласовании"), ("signing", "На подписи"), ("draft", "Черновики"),
           ("done", "Исполнены"), ("archived", "В архиве"), ("cancelled", "Отменены")]
@@ -146,7 +148,7 @@ def home(request):
 # ---------------- Списки ----------------
 
 KIND_CHIPS = [("order", "Приказы"), ("incoming", "Входящие"), ("outgoing", "Исходящие"), ("internal", "Внутренние"),
-              ("contract", "Договоры"), ("act", "Акты"), ("other", "Прочие")]
+              ("contract", "Договоры"), ("act", "Акты"), ("universal", "Универсальные"), ("other", "Прочие")]
 
 
 @login_required
@@ -323,7 +325,8 @@ def detail(request, pk):
         req.append(("Номер отправителя", d.sender_number))
     if d.channel:
         req.append(("Канал", d.get_channel_display()))
-    req += [("Подразделение", str(d.department or "—")), ("Автор", str(d.author or "—")),
+    req += [("Подразделение", str(d.department or "—")),
+            ("Автор" if d.kind == "incoming" else "Исполнитель", str(d.author or "—")),
             ("Ответственный", str(d.responsible or "—"))]
     if d.signer:
         req.append(("Подписант", str(d.signer)))
@@ -388,7 +391,10 @@ KIND_TITLES = {"order": ("Новый приказ", "Организационн�
                                                "генератором писем."),
                "internal": ("Внутренний документ", "Служебная записка, протокол совещания, распоряжение."),
                "contract": ("Новый договор", "После согласования и подписи договор получит номер и станет "
-                                             "действующим.")}
+                                             "действующим."),
+               "universal": ("Универсальный документ", "Свободный документ с любым текстом: на фирменном бланке или "
+                                                      "без него, с подписью и печатью или без. Номер, PDF и Word — "
+                                                      "сразу при создании.")}
 
 
 def _form(request, form_class, title, back, instance=None, subtitle="", submit="Сохранить", kwargs=None,
@@ -409,6 +415,9 @@ def new(request, kind):
             doc.stamp = stamp_from_post(request.POST)  # подпись и печать: что ставить при подписании и где
             doc.save(update_fields=["stamp"])
             services.register(doc, request.user)
+        if kind == "universal":
+            build_universal(doc, request)
+            return reverse("docflow_detail", args=[doc.pk])
         blank = order_blank() if kind == "order" and not doc.file else None
         if blank:
             build_order_files(doc, blank, services.employee_of(request.user), request.user)
@@ -419,10 +428,10 @@ def new(request, kind):
         if doc.signer and not doc.approvals.exists():
             Approval.objects.create(document=doc, step=9, role="signer", employee=doc.signer)
         return reverse("docflow_detail", args=[doc.pk])
-    extra = {"blank_data": blank_data(Company.get(), "order", request.user)} if kind == "order" else None
+    extra = {"blank_data": blank_data(Company.get(), kind, request.user)} if kind in ("order", "universal") else None
     return _form(request, forms.DocumentForm, title, reverse("docflow_home"), subtitle=sub,
-                 submit="Зарегистрировать" if kind == "incoming" else "Создать", kwargs={"kind": kind},
-                 success=done, extra=extra)
+                 submit="Зарегистрировать" if kind == "incoming" else "Создать",
+                 kwargs={"kind": kind, "executor": services.employee_of(request.user)}, success=done, extra=extra)
 
 
 @login_required
@@ -530,7 +539,7 @@ def _generator_ctx(request):
         "letter_types": [(t, idx) for t, idx in nomenclature.LETTER_TYPES],
         "sign_choices": SIGN_CHOICES, "can_sign": services.can_sign(request.user),
         "can_seal": request.user.is_superuser or request.user.has_perm("docflow.use_seal"),
-        "sample": last, "me": services.employee_of(request.user),
+        "sample": last, "me": services.employee_of(request.user), "people": forms.staff_qs(),
         "today_text": f"{date.today():%d.%m.%Y}",
         "blank_data": blank_data(company, "letter", request.user),
     }
@@ -585,6 +594,16 @@ def order_blank():
     return Template.objects.filter(is_letterhead=True, is_active=True, category="order").order_by("-version").first()
 
 
+def letter_blank():
+    """Фирменный бланк письма (DOCX): на нём собирается и универсальный документ."""
+    return Template.objects.filter(is_letterhead=True, is_active=True, category="letter").order_by("-version").first()
+
+
+def letter_signer(signer):
+    """Подпись под письмом и универсальным документом: (должность, «Балтаев Н. Ш.»)."""
+    return (signer.position.name if signer and signer.position else "Директор"), short_name(signer)
+
+
 def order_signer(signer):
     """Подпись под приказом: (должность, «Н.Балтаев»)."""
     position = signer.position.name if signer and signer.position else "Директор"
@@ -628,6 +647,18 @@ def blank_data(company, kind, user=None):
     data["seal_images"] = [[str(s.pk), s.image.url] for s in Seal.objects.filter(kind="seal", is_active=True)
                            .exclude(image="")]
     data["seal_default"] = main_seal.image.url if main_seal else static("img/blank/" + services.BUNDLED_SEAL)
+    # Исполнитель документа: кого можно выбрать — «Исп: Фамилия И. О.» и телефон внизу листа
+    data["executor_id"] = str(me.pk) if me else ""
+    data["people"] = {str(e.pk): [short_name(e), e.phone or ""] for e in forms.staff_qs()}
+    if kind == "universal":
+        j = Journal.objects.filter(kind="internal", is_active=True).first()
+        data["number"] = j.example_for(CaseFile.default_for("universal")) if j else ""
+        tpl = letter_blank()
+        data["docx"] = tpl.file.url if tpl and tpl.file and tpl.is_docx else ""
+        data["director"] = letter_signer(company.director)
+        data["director_id"] = str(company.director_id or "")
+        data["signers"] = {str(e.pk): letter_signer(e) for e in Employee.objects.filter(is_active=True)
+                           .select_related("position")}
     if kind == "order":
         j = Journal.objects.filter(kind="order", is_active=True).first()
         data["number"] = j.example_for(CaseFile.default_for("order")) if j else ""
@@ -679,6 +710,67 @@ def build_order_files(doc, template, author=None, user=None):
                                      purpose=f"Приказ {doc.number or doc.title[:60]}")
     services.log(doc, "create", f"Приказ оформлен на бланке «{template.name}» v{template.version}"
                  f" (бланк № {doc.blank_number})", user)
+
+
+def build_universal(doc, request):
+    """Универсальный документ: номер по журналу внутренних, PDF и DOCX — на фирменном бланке или на чистом листе,
+    с подписью и печатью, если их выбрали (и у пользователя есть право)."""
+    user, company = request.user, Company.get()
+    stamp = stamp_from_post(request.POST)
+    use_blank = (doc.stamp or {}).get("blank", True)
+    if stamp["sign"] and not services.can_sign(user):
+        stamp["sign"] = False
+        messages.warning(request, "Подпись не поставлена: у вас нет права подписывать документы.")
+    if stamp["seal"] and not (user.is_superuser or user.has_perm("docflow.use_seal")):
+        stamp["seal"] = False
+        messages.warning(request, "Печать не поставлена: у вас нет права ставить печать.")
+    doc.stamp = {**stamp, "blank": use_blank}
+    doc.save(update_fields=["stamp"])
+    services.register(doc, user)
+    signer = doc.signer or company.director
+    if not doc.signer and signer:
+        doc.signer = signer
+        doc.save(update_fields=["signer"])
+    template = letter_blank() if use_blank else None
+    if use_blank:
+        services.assign_blank_number(doc, user)
+    sign_s = services.signature_sample(signer) if stamp["sign"] else None
+    seal_s = services.seal_sample() if stamp["seal"] else None
+    sign_png = services.sign_png(signer, sign_s) if stamp["sign"] else None
+    seal_png = services.seal_png(seal_s) if stamp["seal"] else None
+    position, name = letter_signer(signer)
+    executor = doc.author
+    paras = [p.strip() for p in (doc.summary or "").split("\n") if p.strip()]
+    dt = f"{doc.doc_date:%d.%m.%Y}" if doc.doc_date else ""
+    common = dict(number=doc.number, addressee=doc.counterparty, subject=doc.title, paragraphs=paras,
+                  signer_pos=position, signer_name=name, executor=short_name(executor),
+                  executor_phone=(executor.phone if executor else "") or "", blank_number=doc.blank_number,
+                  boxes=stamp["boxes"] or None, letterhead=use_blank)
+    content = pdf.letter_pdf(company, date_text=dt, sign=stamp["sign"], seal=stamp["seal"], sign_img=sign_png,
+                             seal_img=seal_png, **common)
+    doc.file.save(f"doc-{doc.pk}.pdf", ContentFile(content), save=False)
+    doc.template = template
+    doc.status = "signed" if stamp["sign"] else "registered"
+    doc.save(update_fields=["file", "template", "status"])
+    author = services.employee_of(user)
+    _attach(doc, content, f"doc-{doc.pk}-v.pdf", f"{doc.title[:60]}.pdf", author,
+            "Сформирован на фирменном бланке" if use_blank else "Сформирован без бланка", role="original")
+    blank = _blank_bytes(letter_blank())
+    if blank:
+        docx = blank_docx.letter_docx(blank, date_text=dt, sign_png=sign_png, seal_png=seal_png, **common)
+        _attach(doc, docx, f"doc-{doc.pk}.docx", f"{doc.title[:60]}.docx", author,
+                "Тот же документ в Word — для правки и печати")
+    if stamp["sign"] and signer:
+        Approval.objects.create(document=doc, step=1, role="signer", employee=signer, decision="signed",
+                                method="Изображение подписи на документе", decided_at=timezone.now())
+    for sample in (sign_s, seal_s):
+        if sample:
+            SealUsage.objects.create(seal=sample, document=doc, employee=author, action="use",
+                                     purpose=f"Универсальный документ {doc.number}")
+    what = " и ".join(x for x, on in (("подпись", stamp["sign"]), ("печать", stamp["seal"])) if on) or \
+        "без подписи и печати"
+    services.log(doc, "create", f"Оформлен {'на фирменном бланке № ' + doc.blank_number if use_blank else 'без бланка'}"
+                 f", {what}; исполнитель: {executor or '—'}", user)
 
 
 def build_letter(company, *, template, addressee, subject, body, signer, sign_mode, seal, obj=None, contract=None,
@@ -780,7 +872,8 @@ def letter(request):
             contract=Document.objects.filter(pk=p.get("contract") or 0, kind="contract").first(),
             parent=Document.objects.filter(pk=p.get("parent") or 0).first(),
             attachments=[a.strip() for a in p.get("attachments", "").split("\n") if a.strip()],
-            author=services.employee_of(request.user), user=request.user,
+            author=forms.staff_qs().filter(pk=p.get("executor") or 0).first() or services.employee_of(request.user),
+            user=request.user,
             case=CaseFile.objects.filter(pk=p.get("case") or 0).exclude(status="archived").first()
             or CaseFile.for_letter_type(p.get("letter_type")),
             boxes=stamp_from_post(p)["boxes"])

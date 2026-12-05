@@ -32,6 +32,7 @@
         <div class="field"><label for="gCon">Договор</label><select id="gCon" name="contract"><option value="">Без договора</option>{% for c in contracts_list %}<option value="{{ c.pk }}">№ {% firstof c.number "—" %} · {{ c.counterparty|truncatechars:30 }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gPar">В ответ на входящее</label><select id="gPar" name="parent"><option value="">—</option>{% for d in incoming_list %}<option value="{{ d.pk }}" data-to="{{ d.counterparty }}" data-subj="{{ d.title }}">{% firstof d.number d.uid %} · {{ d.title|truncatechars:40 }}</option>{% endfor %}</select></div>
         <div class="field"><label for="gSigner">Подписант</label><select id="gSigner" name="signer">{% for e in signers %}<option value="{{ e.pk }}" data-pos="{{ e.position }}" data-name="{{ e.full_name }}" {% if e.pk == director.pk %}selected{% endif %}>{{ e.full_name }} · {{ e.position }}</option>{% endfor %}</select></div>
+        <div class="field"><label for="gExec">Исполнитель</label><select id="gExec" name="executor">{% for e in people %}<option value="{{ e.pk }}" {% if post.executor %}{% if post.executor == e.pk|stringformat:'s' %}selected{% endif %}{% elif e.pk == me.pk %}selected{% endif %}>{{ e.full_name }}{% if e.position %} · {{ e.position }}{% endif %}</option>{% endfor %}</select><small class="muted">Кто подготовил письмо — внизу листа: «Исп:» и телефон.</small></div>
       </div>
     </fieldset>
 

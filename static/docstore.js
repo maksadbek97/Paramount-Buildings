@@ -56,9 +56,9 @@
   try { var msg = sessionStorage.getItem('pb:docs:toast'); if (msg) { sessionStorage.removeItem('pb:docs:toast'); toast(msg); } } catch (e) { /* не важно */ }
 
   /* ---------- Справочники ---------- */
-  var KIND = {order: 'Приказ', incoming: 'Входящее письмо', outgoing: 'Исходящее письмо', internal: 'Внутренний документ', contract: 'Договор'};
-  var KIND_ICON = {order: 'stamp', incoming: 'inbox', outgoing: 'send', internal: 'clipboard', contract: 'contract'};
-  var KIND_LIST = {order: 'orders/', incoming: 'letters/', outgoing: 'letters/outgoing/', internal: 'letters/internal/', contract: 'contracts/'};
+  var KIND = {order: 'Приказ', incoming: 'Входящее письмо', outgoing: 'Исходящее письмо', internal: 'Внутренний документ', contract: 'Договор', universal: 'Универсальный документ'};
+  var KIND_ICON = {order: 'stamp', incoming: 'inbox', outgoing: 'send', internal: 'clipboard', contract: 'contract', universal: 'file'};
+  var KIND_LIST = {order: 'orders/', incoming: 'letters/', outgoing: 'letters/outgoing/', internal: 'letters/internal/', contract: 'contracts/', universal: 'all/'};
   var STATUS = {draft: 'Черновик', registering: 'На регистрации', registered: 'Зарегистрирован', approval: 'На согласовании',
     rework: 'На доработке', approved: 'Согласован', signing: 'На подписи', signed: 'Подписан', sent: 'Отправлен',
     received: 'Получен', execution: 'В исполнении', executed: 'Исполнен', closed: 'Закрыт', archived: 'В архиве',
@@ -212,7 +212,7 @@
         id = 'L' + (++S.seq);
         r = S.recs[id] = {id: id, type: ty.type, kind: ty.kind, list: ty.list, form: here, f: data.f, t: data.t, files: files,
           created: Date.now(), updated: Date.now(), events: [{text: 'Создан на сайте по ссылке', at: now()}]};
-        if (ty.type === 'doc') r.status = ty.kind === 'order' || ty.letter ? 'registered' : ty.kind === 'incoming' ? 'registering' : 'draft';
+        if (ty.type === 'doc') r.status = ty.kind === 'order' || ty.kind === 'universal' || ty.letter ? 'registered' : ty.kind === 'incoming' ? 'registering' : 'draft';
         if (ty.type === 'task') r.status = 'new';
       } else {
         var e = S.edits[here] || {orig: ORIG, files: {}};
@@ -291,7 +291,7 @@
         saveRecord(form, function (r) { if (r.type && number && !r.number) r.number = number; }).then(function (r) {
           if (!r) return;
           if (!localId() && r.id) history.replaceState(null, '', '#local=' + r.id);
-          if (!gen) toast('Сохранено: приказ добавлен в список «Приказы». Ниже — готовый документ на бланке.');
+          if (!gen) toast(r.kind === 'universal' ? 'Сохранено: документ добавлен в «Все документы». Ниже — готовый документ.' : 'Сохранено: приказ добавлен в список «Приказы». Ниже — готовый документ на бланке.');
           else { var n = document.createElement('div'); n.className = 'demo-note'; n.textContent = 'Письмо сохранено и добавлено в «Исходящие».'; $('#gDone').prepend(n); }
         });
       }, 0);

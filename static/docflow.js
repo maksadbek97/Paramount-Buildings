@@ -214,13 +214,14 @@
     var s = $('#gSigner'), o = s && s.options[s.selectedIndex], mode = val('sign_mode'), t = tpl();
     var d = window.PBBlank ? window.PBBlank.data() : {}, sealSel = $('#gSeal');
     if (t && t.dataset.rule === 'none') mode = 'none';
+    var ex = (d.people || {})[val('executor')] || (val('executor') ? null : [d.executor || '', d.executor_phone || '']); // исполнитель — «Исп:» и телефон
     return {kind: 'letter', number: paper.dataset.number, date: paper.dataset.date,
       addressee: val('addressee').trim(), subject: val('subject').trim(),
       paragraphs: val('body').split('\n').map(function (x) { return x.trim(); }).filter(Boolean),
       attachments: val('attachments').split('\n').map(function (x) { return x.trim(); }).filter(Boolean),
       signerPos: o ? (o.dataset.pos || 'Директор') : 'Директор', signerName: o && window.PBBlank ? window.PBBlank.shortName(o.dataset.name) : '',
       sign: mode === 'sign' || mode === 'both', seal: (mode === 'seal' || mode === 'both') && !!(sealSel && sealSel.options.length),
-      executor: d.executor || '', executorPhone: d.executor_phone || '', blankNumber: d.blank_number || '',
+      executor: ex ? ex[0] : '', executorPhone: ex ? ex[1] : '', blankNumber: d.blank_number || '',
       signerId: o ? o.value : '', sealId: sealSel ? sealSel.value : ''};
   }
   var drawing = 0, ed = null;

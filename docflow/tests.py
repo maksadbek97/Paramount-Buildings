@@ -54,7 +54,7 @@ class DocflowTests(TestCase):
                      "docflow_journals", "docflow_templates", "docflow_seals", "docflow_archive", "docflow_letter",
                      "docflow_task_new"]:
             self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
-        for kind in ["order", "incoming", "outgoing", "internal", "contract"]:
+        for kind in ["order", "incoming", "outgoing", "internal", "contract", "universal"]:
             self.assertEqual(self.client.get(reverse("docflow_new", args=[kind])).status_code, 200, kind)
         self.assertEqual(self.client.get(reverse("docflow_detail", args=[doc.pk])).status_code, 200)
         self.assertEqual(self.client.get(reverse("docflow_journal", args=[self.out.pk])).status_code, 200)
@@ -524,3 +524,108 @@ class StampPlacementTests(TestCase):
                                                                points=["П"], seal_png=seal, boxes=box))
                               ).read("word/document.xml").decode()
         self.assertIn('<wp:positionV relativeFrom="page"><wp:posOffset>', xml)
+
+
+@override_settings(MEDIA_ROOT=MEDIA)
+class UniversalAndExecutorTests(TestCase):
+    """Универсальный документ (с бланком или без, подпись и печать по выбору) и выбор исполнителя."""
+
+    @classmethod
+    def setUpTestData(cls):
+        from pathlib import Path
+
+        from django.core.files.base import ContentFile
+        cls.user = get_user_model().objects.create_superuser("boss4", password="pass12345", last_name="Балтаев")
+        cls.director = Employee.objects.create(full_name="Балтаев Нурбек Шарипжанұлы",
+                                               position=Position.objects.create(name="Директор"))
+        cls.worker = Employee.objects.create(full_name="Абдужаббаров Максадбек Хусанович", phone="+7 700 111 22 33")
+        Company.objects.create(name="ТОО «Paramount Buildings»", bin="210540017144", director=cls.director)
+        Journal.objects.create(name="Внутренние", kind="internal", prefix="ВН", digits=4)
+        Journal.objects.create(name="Исходящие", kind="outgoing", prefix="ИСХ", digits=4)
+        Journal.objects.create(name="Приказы", kind="order", suffix="ОД", use_year=False, digits=1)
+        nomenclature.load(CaseFile)
+        blanks = Path(__file__).resolve().parent / "blanks"
+        cls.letter_tpl = Template.objects.create(name="Бланк письма", code="BLANK-MAIN", category="letter",
+                                                 is_letterhead=True)
+        cls.letter_tpl.file.save("p.docx", ContentFile((blanks / "paramount-blank-pismo.docx").read_bytes()))
+
+    def setUp(self):
+        self.client.force_login(self.user)
+
+    def post(self, **extra):
+        data = {"letterhead": "blank", "title": "Справка", "doc_date": "2026-12-05",
+                "summary": "Настоящим подтверждаем.\nВторой абзац.", "author": self.worker.pk, "stamp_form": "1",
+                **extra}
+        return self.client.post(reverse("docflow_new", args=["universal"]), data)
+
+    def docx_xml(self, doc):
+        import io
+        import zipfile
+        f = doc.files.get(file__endswith=".docx")
+        with f.file.open("rb") as fh:
+            z = zipfile.ZipFile(io.BytesIO(fh.read()))
+        return z.read("word/document.xml").decode()
+
+    def test_universal_in_create_menu_and_header_button(self):
+        html = self.client.get(reverse("docflow_home")).content.decode()
+        url = reverse("docflow_new", args=["universal"])
+        self.assertGreaterEqual(html.count(f'href="{url}"'), 2)  # кнопка в шапке и пункт в «Создать»
+        self.assertIn("Универсальный документ", html)
+        r = self.client.get(url)
+        self.assertEqual(r.status_code, 200)
+        page = r.content.decode()
+        self.assertIn('data-blank="universal"', page)
+        self.assertIn('name="letterhead"', page)
+        self.assertEqual(r.context["form"].fields["author"].label, "Исполнитель")
+
+    def test_universal_on_blank_with_sign_and_seal(self):
+        r = self.post(use_sign="1", use_seal="1")
+        self.assertEqual(r.status_code, 302, getattr(r, "context", None) and r.context["form"].errors)
+        doc = Document.objects.get(kind="universal")
+        self.assertTrue(doc.number.startswith("01-07/ВН-"), doc.number)
+        self.assertEqual(doc.template, self.letter_tpl)
+        self.assertTrue(doc.blank_number)
+        self.assertEqual(doc.stamp["blank"], True)
+        self.assertTrue(doc.stamp["sign"] and doc.stamp["seal"])
+        self.assertEqual(doc.status, "signed")
+        self.assertEqual(doc.author, self.worker)
+        self.assertEqual(sorted(f.file.name.rsplit(".", 1)[1] for f in doc.files.all()), ["docx", "pdf"])
+        xml = self.docx_xml(doc)
+        self.assertIn("Исп: Абдужаббаров М. Х.", xml)
+        self.assertIn("pb-seal", xml)
+        self.assertIn("<w:headerReference", xml)
+
+    def test_universal_without_blank_and_without_marks(self):
+        r = self.post(letterhead="plain")
+        self.assertEqual(r.status_code, 302, getattr(r, "context", None) and r.context["form"].errors)
+        doc = Document.objects.get(kind="universal")
+        self.assertEqual(doc.stamp["blank"], False)
+        self.assertFalse(doc.stamp["sign"] or doc.stamp["seal"])
+        self.assertEqual(doc.blank_number, "")
+        self.assertIsNone(doc.template)
+        self.assertEqual(doc.status, "registered")
+        self.assertFalse(doc.seal_usages.exists())
+        xml = self.docx_xml(doc)
+        self.assertNotIn("<w:headerReference", xml)  # без шапки бланка
+        self.assertNotIn("pb-seal", xml)
+        self.assertIn("Исп: Абдужаббаров М. Х.", xml)
+        page = self.client.get(reverse("docflow_detail", args=[doc.pk])).content.decode()
+        self.assertIn("Исполнитель", page)
+
+    def test_executor_defaults_to_me_and_is_offered_everywhere(self):
+        Employee.objects.filter(pk=self.director.pk).update(user=self.user)
+        for kind in ["order", "outgoing", "internal", "contract", "universal"]:
+            form = self.client.get(reverse("docflow_new", args=[kind])).context["form"]
+            self.assertIn("author", form.fields, kind)
+            self.assertEqual(form.fields["author"].label, "Исполнитель", kind)
+            self.assertEqual(form.initial.get("author"), self.director.pk, kind)
+
+    def test_letter_generator_uses_chosen_executor(self):
+        page = self.client.get(reverse("docflow_letter")).content.decode()
+        self.assertIn('name="executor"', page)
+        self.client.post(reverse("docflow_letter"), {
+            "template": self.letter_tpl.pk, "subject": "О графике", "body": "Текст.", "sign_mode": "none",
+            "executor": self.worker.pk})
+        doc = Document.objects.get(kind="outgoing")
+        self.assertEqual(doc.author, self.worker)
+        self.assertIn("Исп: Абдужаббаров М. Х.", self.docx_xml(doc))
