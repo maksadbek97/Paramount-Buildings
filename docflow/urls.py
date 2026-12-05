@@ -4,6 +4,7 @@ from . import views as v
 
 urlpatterns = [
     path("", v.home, name="docflow_home"),
+    path("register/", v.unified_journal, name="docflow_register"),
     path("all/", v.registry, name="docflow_all"),
     path("orders/", v.orders, name="docflow_orders"),
     path("letters/", v.letters, name="docflow_letters"),

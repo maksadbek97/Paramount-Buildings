@@ -1,0 +1,60 @@
+{% extends "docflow/_base.html" %}{% load ui %}
+{% block ptitle %}Единый журнал{% endblock %}
+{% block tab %}
+<div class="tabhead df-th">
+  <div><h2>Единый журнал регистрации</h2><p class="muted">Все приказы, письма, договоры и другие документы с регистрационным номером — в одном месте. Файл может лежать в карточке документа, в объекте или у сотрудника объекта — здесь видно номер, его можно открыть и скачать.</p></div>
+  <div class="tabhead-act"><a class="btn btn-ghost" href="{% url 'docflow_journals' %}">{% icon 'settings' 18 %}Журналы и нумерация</a></div>
+</div>
+<div class="kgrid">
+  <div class="k"><span class="kl">Зарегистрировано</span><b class="kv">{{ rows|length }}</b><span class="kh">документов</span></div>
+  <div class="k"><span class="kl">С файлом</span><b class="kv">{{ with_file }}</b><span class="kh">открыть и скачать</span></div>
+  <div class="k"><span class="kl">Журналов</span><b class="kv">{{ journals|length }}</b><span class="kh">нумерация у каждого своя</span></div>
+  <div class="k"><span class="kl">Кадровые</span><b class="kv">{{ staff_n }}</b><span class="kh">от сотрудников объектов</span></div>
+</div>
+<div class="uj-filters" id="ujF">
+  <div class="fchips" data-uj-chips><button type="button" class="fchip on" data-v="">Все <span>{{ rows|length }}</span></button>{% for k, name, n in journals %}<button type="button" class="fchip" data-v="{{ k }}" title="{{ name }}">{{ name }} <span>{{ n }}</span></button>{% endfor %}</div>
+  <div class="uj-row">
+    <input type="search" data-uj-q placeholder="Поиск: номер, название, сотрудник, контрагент" aria-label="Поиск">
+    <select data-uj-obj aria-label="Объект"><option value="">Все объекты</option>{% for pk, name in objs %}<option value="{{ pk }}">{{ name }}</option>{% endfor %}</select>
+    <select data-uj-year aria-label="Год"><option value="">Все годы</option>{% for y in years %}<option value="{{ y }}">{{ y }}</option>{% endfor %}</select>
+  </div>
+</div>
+<section class="card flat">
+  <table class="otable df-jtable uj-table" id="ujTable">
+    <thead><tr><th>№</th><th>Рег. номер</th><th>Дата рег.</th><th>Журнал</th><th>Документ</th><th>Объект</th><th>Файл</th></tr></thead>
+    <tbody>{% for r in rows %}{% with d=r.d %}<tr data-kind="{{ r.kind }}" data-obj="{{ d.construction_object_id|default:'' }}" data-year="{{ d.reg_date|date:'Y' }}" data-q="{{ d.number|lower }} {{ d.title|lower }} {{ d.counterparty|lower }} {{ d.subtype|lower }} {{ r.staff.employee.full_name|lower }}">
+      <td data-label="№" class="muted">{{ r.n }}</td>
+      <td data-label="Рег. номер" class="nowrap"><a class="df-num" href="{% url 'docflow_detail' d.pk %}">{{ d.number }}</a></td>
+      <td data-label="Дата рег." class="nowrap">{{ d.reg_date|date:"d.m.Y"|default:"—" }}</td>
+      <td data-label="Журнал">{{ d.journal.name|default:"—" }}{% if d.case %}<small class="block muted">дело {{ d.case.index }}</small>{% endif %}</td>
+      <td data-label="Документ"><div><a class="doclink" href="{% url 'docflow_detail' d.pk %}">{{ d.title }}</a><small class="muted block">{{ d.get_kind_display }}{% if d.subtype %} · {{ d.subtype }}{% endif %}{% if d.counterparty and not r.staff %} · {{ d.counterparty }}{% endif %}</small></div></td>
+      <td data-label="Объект">{% if d.construction_object %}<a href="{% url 'object_detail' d.construction_object_id %}">{{ d.construction_object.name }}</a>{% else %}<span class="muted">компания</span>{% endif %}{% if r.staff %}<small class="block"><a href="{{ r.where }}">{% icon 'users' 13 %} {{ r.staff.employee.full_name }}</a></small>{% endif %}</td>
+      <td data-label="Файл" class="dl uj-file">{% if r.file %}<a class="btn-dl" href="{{ r.file.url }}" data-preview data-name="{{ d.number }} · {{ d.title }}">{% icon 'eye' 15 %}Открыть</a> <a class="btn-dl" href="{{ r.file.url }}" download>{% icon 'download' 15 %}Скачать</a>{% else %}<span class="muted">нет файла</span>{% endif %}</td>
+    </tr>{% endwith %}{% empty %}<tr><td colspan="7" class="muted">Зарегистрированных документов пока нет.</td></tr>{% endfor %}</tbody>
+  </table>
+  <div class="empty-s ob-empty" data-uj-none hidden>По этим условиям документов нет.</div>
+</section>
+<script>
+(function () {
+  var box = document.getElementById('ujF'), rows = [].slice.call(document.querySelectorAll('#ujTable tbody tr[data-kind]'));
+  if (!box) return;
+  var kind = '', q = box.querySelector('[data-uj-q]'), ob = box.querySelector('[data-uj-obj]'), yr = box.querySelector('[data-uj-year]');
+  var none = document.querySelector('[data-uj-none]');
+  function apply() {
+    var t = q.value.trim().toLowerCase(), n = 0;
+    rows.forEach(function (r) {
+      var ok = (!kind || r.dataset.kind === kind) && (!ob.value || r.dataset.obj === ob.value) &&
+               (!yr.value || r.dataset.year === yr.value) && (!t || r.dataset.q.indexOf(t) >= 0);
+      r.hidden = !ok; if (ok) n++;
+    });
+    none.hidden = n > 0 || !rows.length;
+  }
+  box.querySelector('[data-uj-chips]').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-v]'); if (!b) return;
+    [].forEach.call(this.querySelectorAll('button'), function (x) { x.classList.toggle('on', x === b); });
+    kind = b.dataset.v; apply();
+  });
+  [q, ob, yr].forEach(function (el) { el.addEventListener('input', apply); el.addEventListener('change', apply); });
+})();
+</script>
+{% endblock %}
