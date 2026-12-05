@@ -934,3 +934,8 @@ tr[hidden] { display: none !important; }
   .appbar { gap: 8px; }
   .appbar .usermenu .who, .appbar .usermenu summary > .ic:last-child { display: none; }  /* имя — в меню пользователя */
 }
+
+/* Восстановленный черновик формы (static/userstate.js) */
+.pb-draft { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px;
+  border-radius: 10px; background: #FFF7E0; color: #7A5300; font-size: 14px; }
+.pb-draft span { flex: 1 1 220px; }

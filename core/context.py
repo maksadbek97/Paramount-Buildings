@@ -22,7 +22,7 @@ def object_picker(request, objects):
                на эту же страницу с ?object=<id>; без параметра страница подставит сохранённый выбор;
       filter — списки «Документов»: выбор фильтрует таблицу на странице без перехода;
       link   — остальные страницы: ссылка ведёт в карточку объекта.
-    Выбор запоминается в браузере (localStorage), поэтому сохраняется при переходах и в демо-версии.
+    Выбор запоминается: на сервере — в базе (настройка пользователя), в демо-версии — в браузере.
     """
     match = getattr(request, "resolver_match", None)
     name = (match.url_name if match else "") or ""
@@ -69,4 +69,15 @@ def demo(request):
     nav_objects = SimpleLazyObject(_nav_objects)
     return {"DEMO": getattr(settings, "DEMO_MODE", False), "nav_objects": nav_objects,
             "obj_pick": SimpleLazyObject(lambda: object_picker(request, nav_objects)),
-            "notif_items": SimpleLazyObject(notif_items)}
+            "notif_items": SimpleLazyObject(notif_items),
+            "pb_state": SimpleLazyObject(lambda: _page_state(request))}  # <script id="pbState"> для userstate.js
+
+
+def _page_state(request):
+    if getattr(settings, "DEMO_MODE", False):
+        return ""
+    from django.utils.html import json_script
+
+    from .userstate import page_state
+    state = page_state(request)
+    return json_script(state, "pbState") if state is not None else ""

@@ -127,9 +127,10 @@
     pending++; status('busy', 'Сохраняю…');
     queue = queue.then(function () {
       if (op === 'delete' && !(row.id > 0)) return null;
-      return fetch(cfg.api, {method: 'POST', credentials: 'same-origin',
-        headers: {'Content-Type': 'application/json', 'X-CSRFToken': cfg.csrf},
-        body: JSON.stringify({kind: kind, op: op, id: row.id > 0 ? row.id : null, data: data})
+      return attempt(function () {
+        return fetch(cfg.api, {method: 'POST', credentials: 'same-origin', keepalive: true,
+          headers: {'Content-Type': 'application/json', 'X-CSRFToken': cfg.csrf},
+          body: JSON.stringify({kind: kind, op: op, id: row.id > 0 ? row.id : null, data: data})});
       }).then(function (r) { return r.json().catch(function () { return {ok: false, error: 'Ошибка сервера'}; }); })
         .then(function (res) {
           if (!res.ok) throw new Error(res.error || 'Не сохранено');
@@ -140,9 +141,21 @@
             if (kind === 'op') row.by = res.row.by;
           }
         });
-    }).then(function () { if (--pending === 0) status('ok', 'Сохранено'); })
-      .catch(function (e) { pending = Math.max(pending - 1, 0); status('err', e.message); toast(e.message, 'bad'); });
+    }).then(function () { if (--pending === 0) status(failed ? 'err' : 'ok', failed ? 'Часть правок не сохранена' : 'Сохранено'); })
+      .catch(function (e) { pending = Math.max(pending - 1, 0); failed++; status('err', e.message); toast(e.message, 'bad'); });
   }
+  // Пропала связь или сервер ответил сбоем — повторяем запрос, чтобы правка не потерялась
+  function attempt(go, n) {
+    n = n || 0;
+    return go().then(function (r) { if (r.status >= 500 && n < 4) throw r; return r; }).catch(function (e) {
+      if (n >= 4) throw e instanceof Error ? new Error('Нет связи с сервером — правка не сохранена') : new Error('Ошибка сервера');
+      status('busy', 'Нет связи, повторяю…');
+      return new Promise(function (ok) { setTimeout(ok, 1500 * (n + 1)); }).then(function () { return attempt(go, n + 1); });
+    });
+  }
+  var failed = 0;
+  // Уйти со страницы, пока правки не записаны в базу, — браузер переспросит
+  window.addEventListener('beforeunload', function (e) { if (!LOCAL && pending > 0) { e.preventDefault(); e.returnValue = ''; } });
   function listOf(kind) { return kind === 'line' ? S.lines : kind === 'contract' ? S.contracts : kind === 'op' ? S.ops : S.acts; }
   function lineById(id) { return S.lines.filter(function (l) { return l.id === id; })[0]; }
   function opsOf(l) { return S.ops.filter(function (o) { return o.line === l.id; }).sort(function (a, b) { return (b.date || '').localeCompare(a.date || '') || seq(b) - seq(a); }); }
@@ -551,7 +564,7 @@
     function openQuick(preset) {
       qf.reset(); q.date.value = today();
       var view = $('[data-fin-view]'), cur = (preset && preset.object) || (view && view.dataset.object) || (view && view.dataset.finView === 'debts' ? 'debt' : '');
-      if (!cur) { try { cur = localStorage.getItem('pb:fin:lastobj') || (window.PBObj && PBObj.get()) || ''; } catch (e) { cur = ''; } }
+      if (!cur) { cur = String((window.PBStore && PBStore.get('pb:fin:lastobj')) || (window.PBObj && PBObj.get()) || ''); }
       if (cur && $('option[value="' + cur + '"]', objSel)) objSel.value = cur;
       var s = (preset && preset.section) || 'labor', radio = $('input[name=section][value="' + s + '"]', dlg); if (radio) radio.checked = true;
       qSync();
@@ -572,7 +585,7 @@
       if (!match && !name && s !== 'income') { $('[data-q-hint]', dlg).innerHTML = '<span class="bad">Напишите, кому или за что</span>'; q.name.focus(); return; }
       if (!match) match = create('line', {object: oid, section: s, name: name || 'Поступление от заказчика', plan: 0, pdate: '', fact: 0, fdate: '', note: ''});
       addOp(match, amount, q.date.value || today(), q.note.value.trim());
-      try { localStorage.setItem('pb:fin:lastobj', objSel.value); } catch (x) { /* не важно */ }
+      if (window.PBStore) PBStore.set('pb:fin:lastobj', objSel.value);
       dlg.close();
       render();
       toast('Записано: ' + (debt ? 'Долг компании' : objName(oid)) + ' · ' + SHORT[s] + (name ? ' · ' + name : '') + ' — ' + money(amount));

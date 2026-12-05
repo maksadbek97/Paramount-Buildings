@@ -40,3 +40,41 @@ class AuditLog(models.Model):
             return json.loads(self.changes) if self.changes else []
         except ValueError:
             return []
+
+
+class UserSetting(models.Model):
+    """Настройки пользователя, которые раньше жили только в браузере: выбранный объект в шапке, фильтры и колонки
+    списков, последний объект в «Доход / Расход». Хранятся в базе — не теряются при смене браузера или сервера."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Пользователь", on_delete=models.CASCADE,
+                             related_name="ui_settings")
+    key = models.CharField("Настройка", max_length=120)
+    value = models.JSONField("Значение", null=True, blank=True)
+    updated_at = models.DateTimeField("Изменено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Настройка пользователя"
+        verbose_name_plural = "Настройки пользователей"
+        constraints = [models.UniqueConstraint(fields=["user", "key"], name="uniq_user_setting")]
+
+    def __str__(self):
+        return f"{self.user}: {self.key}"
+
+
+class FormDraft(models.Model):
+    """Черновик формы: всё, что начали заполнять, но ещё не сохранили. Пишется в базу по ходу ввода,
+    после перезагрузки страницы подставляется обратно, после сохранения формы удаляется."""
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, verbose_name="Пользователь", on_delete=models.CASCADE,
+                             related_name="form_drafts")
+    path = models.CharField("Страница", max_length=255)
+    form = models.CharField("Форма", max_length=60, default="f0")
+    data = models.JSONField("Поля", default=dict)
+    updated_at = models.DateTimeField("Изменено", auto_now=True)
+
+    class Meta:
+        verbose_name = "Черновик формы"
+        verbose_name_plural = "Черновики форм"
+        ordering = ["-updated_at"]
+        constraints = [models.UniqueConstraint(fields=["user", "path", "form"], name="uniq_form_draft")]
+
+    def __str__(self):
+        return f"{self.user}: {self.path} ({self.form})"
