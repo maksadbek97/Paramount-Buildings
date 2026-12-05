@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="{% asset 'objects.css' %}">
   <link rel="stylesheet" href="{% asset 'docflow.css' %}">
   <link rel="stylesheet" href="{% asset 'finance.css' %}">
+  {% if user.is_authenticated and not DEMO %}<meta name="pb-api" data-settings="{% url 'settings_api' %}" data-drafts="{% url 'drafts_api' %}" data-csrf="{{ csrf_token }}">{% endif %}
 </head>
 {% with n=request.resolver_match.url_name|default:"" %}
 <body class="{% if user.is_authenticated %}app{% else %}guest{% endif %}">
@@ -78,18 +79,20 @@
 </main>
 
 
+{% if user.is_authenticated %}{{ pb_state|safe }}{% endif %}
+<script src="{% asset 'userstate.js' %}"></script>
 <script>
 // Выпадающие меню в верхней панели закрываются по клику мимо.
 document.addEventListener('click', function (e) {
   document.querySelectorAll('details.picker[open]').forEach(function (d) { if (!d.contains(e.target)) d.removeAttribute('open'); });
 });
 
-// Выбор объекта в шапке: запоминаем в браузере, чтобы выбор сохранялся при переходах между разделами.
+// Выбор объекта в шапке запоминается (на сервере — в базе, в демо — в браузере) и сохраняется при переходах.
 (function () {
   var pick = document.querySelector('[data-objpick]'); if (!pick) return;
   var KEY = 'pb:obj', mode = pick.dataset.mode, cur = pick.dataset.cur || '';
-  function get() { try { return localStorage.getItem(KEY); } catch (e) { return null; } }
-  function set(v) { try { localStorage.setItem(KEY, v); } catch (e) {} }
+  function get() { var v = window.PBStore ? PBStore.get(KEY) : null; return v === null || v === undefined ? null : String(v); }
+  function set(v) { if (window.PBStore && get() !== String(v)) PBStore.set(KEY, String(v)); }
   function item(v) { return pick.querySelector('a[data-obj="' + v + '"]'); }
   function show(v) {
     var a = item(v) || item('');

@@ -6,7 +6,7 @@ from quality import views as qv
 from warehouse import views as wv
 
 from . import object_views as ov
-from . import views
+from . import userstate, views
 
 urlpatterns = [
     path("", views.dashboard, name="dashboard"),
@@ -28,6 +28,8 @@ urlpatterns = [
     path("add/<slug:what>/", ov.add_choose, name="add_for"),
     path("profile/", views.profile, name="profile"),
     path("backup/", views.backup, name="backup"),
+    path("api/settings/", userstate.settings_api, name="settings_api"),
+    path("api/drafts/", userstate.drafts_api, name="drafts_api"),
     path("search/", views.search, name="search"),
     path("notifications/", views.notifications, name="notifications"),
     path("tasks/<int:pk>/done/", qv.task_done, name="task_done"),

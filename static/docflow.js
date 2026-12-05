@@ -3,7 +3,8 @@
 (function () {
   function $(s, r) { return (r || document).querySelector(s); }
   function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
-  function store(k, v) { try { if (v === undefined) return JSON.parse(localStorage.getItem('df:' + k) || 'null'); localStorage.setItem('df:' + k, JSON.stringify(v)); } catch (e) { return null; } }
+  // Фильтры и колонки списков: на сервере — в базе (настройки пользователя), в демо — в браузере (static/userstate.js)
+  function store(k, v) { if (!window.PBStore) return null; if (v === undefined) return PBStore.get('df:' + k); PBStore.set('df:' + k, v); }
 
   // Активная вкладка раздела видна и на телефоне
   $$('.df-tabs, .df-ctabs, .df-gsteps').forEach(function (nav) {
