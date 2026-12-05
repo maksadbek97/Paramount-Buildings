@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 
 from django import forms as djforms
+from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.db.models import Q, Sum
 from django.http import Http404
@@ -17,7 +18,9 @@ from django.urls import reverse
 from contracts.forms import ContractForm, PaymentForm, WorkLogForm
 from contracts.models import Assignment, Payment, WorkContract, WorkLog, summary
 from objects.forms import MediaForm, SafetyForm, TransportForm
-from objects.models import ConstructionObject, ObjectDocument, SafetyRecord, TransportRequest
+from objects.models import (ConstructionObject, EmployeeDocument, ObjectDocument, SafetyRecord, SiteEmployee,
+                            TransportRequest)
+from objects.staffdocs import EmployeeDocumentForm, SiteEmployeeForm
 from quality.forms import DailyReportForm, RemarkForm
 from quality.models import Remark
 from staff.models import Task
@@ -41,7 +44,8 @@ TABS = [
     ("money", "Финансы", "wallet", True),
     ("tasks", "Задачи", "task", True),
     ("docs", "Документы", "file", True),
-    ("people", "Сотрудники и бригады", "users", False),
+    ("staff", "Сотрудники", "users", True),
+    ("people", "Бригады и выходы", "users", False),
     ("transport", "Транспорт и техника", "truck", False),
     ("reports", "Ежедневные отчёты", "clipboard", False),
     ("photos", "Фото и видео", "camera", False),
@@ -141,9 +145,10 @@ def _counts(obj, contracts):
         "remarks": obj.remarks.exclude(status="closed").count(),
         "reports": obj.daily_reports.filter(confirmed=False).count(),
         "docs": obj.documents.count(), "approvals": approvals, "safety": safety_bad,
-        "photos": obj.media.count(),
+        "photos": obj.media.count(), "staff": obj.site_staff.filter(status="active").count(),
     }
-    hot = {k for k, v in (("work", pending), ("materials", arriving), ("remarks", counts["remarks"]),
+    staff_missing = sum(1 for e in obj.site_staff.filter(status="active").prefetch_related("docs") if e.missing)
+    hot = {k for k, v in (("staff", staff_missing), ("work", pending), ("materials", arriving), ("remarks", counts["remarks"]),
                           ("tasks", late_tasks), ("approvals", approvals), ("safety", safety_bad)) if v}
     return {"counts": counts, "hot": hot, "late_tasks": late_tasks, "pending_logs": pending}
 
@@ -313,6 +318,23 @@ def _tab_people(request, obj, contracts):
     }
 
 
+def _tab_staff(request, obj, contracts):
+    people = list(obj.site_staff.prefetch_related("docs__document"))
+    active = [e for e in people if e.status == "active"]
+    required = [(k, label) for k, label in EmployeeDocument.Kind.choices if k in EmployeeDocument.REQUIRED]
+    rows = []
+    for e in people:
+        have = {d.kind for d in e.docs.all()}
+        rows.append({"e": e, "req": [(label, k in have) for k, label in required],
+                     "done": sum(k in have for k, _ in required), "docs": len(e.docs.all()),
+                     "expired": any(d.expired for d in e.docs.all())})
+    return {"rows": rows, "required": required, "active_n": len(active),
+            "complete_n": sum(1 for e in active if not e.missing),
+            "missing_n": sum(1 for e in active if e.missing),
+            "expired_n": sum(1 for r in rows if r["expired"] and r["e"].status == "active"),
+            "docs_n": sum(r["docs"] for r in rows)}
+
+
 def _tab_transport(request, obj, contracts):
     items = list(obj.transport.select_related("responsible"))
     open_ = [t for t in items if t.is_open]
@@ -346,6 +368,11 @@ def _documents(obj):
     for t in obj.transport.all():
         docs.append({"cat": "transport", "type": "Заявка на транспорт", "title": t.task, "number": t.number,
                      "date": t.date, "url": "", "status": t.get_status_display()})
+    for d in EmployeeDocument.objects.filter(employee__construction_object=obj, document__isnull=True).select_related(
+            "employee"):
+        docs.append({"cat": "staff", "type": d.get_kind_display(), "title": f"{d}: {d.employee}", "number": "",
+                     "date": d.doc_date, "url": reverse("object_staff_card", args=[obj.pk, d.employee_id]),
+                     "status": "Загружен", "file": d.main_file.url if d.main_file else ""})
     for d in obj.docflow.all():
         docs.append({"cat": "docflow", "type": d.get_kind_display(), "title": d.title, "number": d.number,
                      "date": d.doc_date, "url": reverse("docflow_detail", args=[d.pk]),
@@ -354,7 +381,7 @@ def _documents(obj):
     return docs
 
 
-DOC_CATS = [("docflow", "Документооборот"), ("files", "Файлы"), ("purchases", "Закупки"), ("estimates", "Сметы"), ("reports", "Отчёты"),
+DOC_CATS = [("docflow", "Документооборот"), ("staff", "Сотрудники"), ("files", "Файлы"), ("purchases", "Закупки"), ("estimates", "Сметы"), ("reports", "Отчёты"),
             ("quality", "Качество"), ("transport", "Транспорт")]
 
 
@@ -549,6 +576,9 @@ NEW = {
               "photos", {}, "Загрузить"),
     "transport": (TransportForm, "Заявка на транспорт / технику", "Что, куда и когда подать. Статус меняется по мере "
                                                                    "выполнения.", "transport", {}, "Отправить заявку"),
+    "employee": (SiteEmployeeForm, "Новый сотрудник объекта",
+                 "ФИО, должность и дата приёма. Потом в карточке сотрудника — заявление, приказ, трудовой договор, "
+                 "мед. справка 075 и другие документы.", "staff", {}, "Добавить сотрудника"),
     "safety": (SafetyForm, "Охрана труда", "Инструктаж, допуск или удостоверение, происшествие.", "safety", {},
                "Сохранить"),
 }
@@ -567,6 +597,9 @@ def object_new(request, pk, what):
         success = _report_done(request, obj)
     elif what == "photo":
         success = _media_done(request, obj)
+    elif what == "employee":
+        def success(e):
+            return reverse("object_staff_card", args=[obj.pk, e.pk])
     else:
         success = tab_url(obj, tab)
     return form_page(request, _scoped(form_class, obj), title, success, form_kwargs=kwargs,
@@ -595,3 +628,105 @@ def add_choose(request, what=None):
     objects = [o for o in ConstructionObject.objects.all() if o.is_working] or list(ConstructionObject.objects.all())
     return render(request, "object/choose.html", {
         "objects": objects, "what": what, "what_title": CHOOSE_TITLES.get(what, NEW[what][1] if what else "")})
+
+
+# ---------- сотрудники объекта: карточка, документы, приказ и договор ----------
+
+def _worker(pk, wid):
+    obj = get_object_or_404(ConstructionObject, pk=pk)
+    return obj, get_object_or_404(SiteEmployee.objects.select_related("construction_object"), pk=wid,
+                                  construction_object=obj)
+
+
+def _staff_ctx(obj, worker=None):
+    return {"cur_obj": obj, "form_obj": obj}
+
+
+@login_required
+def staff_card(request, pk, wid):
+    """Карточка сотрудника объекта: весь комплект документов в одном месте."""
+    obj, worker = _worker(pk, wid)
+    slots = worker.slots()
+    return render(request, "object/staff_card.html", {
+        "obj": obj, "cur_obj": obj, "w": worker, "slots": slots, "missing": worker.missing,
+        "back": tab_url(obj, "staff"), "today": date.today(),
+        "done_n": sum(1 for s in slots if s["required"] and s["docs"]),
+        "req_n": sum(1 for s in slots if s["required"]), **_perms(request.user)})
+
+
+@login_required
+def staff_edit(request, pk, wid):
+    obj, worker = _worker(pk, wid)
+    card = reverse("object_staff_card", args=[obj.pk, worker.pk])
+    return form_page(request, _scoped(SiteEmployeeForm, obj), f"Сотрудник: {worker.full_name}", card,
+                     instance=worker, back=card, extra=_staff_ctx(obj, worker))
+
+
+@login_required
+def staff_upload(request, pk, wid, kind="other"):
+    """Загрузить документ сотрудника: фото, скан или файл. По желанию — сразу регистрация в Едином журнале."""
+    from django.contrib import messages
+
+    from objects import staffdocs
+    if kind not in EmployeeDocument.Kind.values:
+        raise Http404
+    obj, worker = _worker(pk, wid)
+    card = reverse("object_staff_card", args=[obj.pk, worker.pk])
+
+    def done(edoc):
+        if request.POST.get("register"):
+            number = staffdocs.register(edoc, request.user)
+            if number:
+                messages.success(request, f"Документ зарегистрирован: № {number}")
+            else:
+                messages.warning(request, "Файл сохранён, но не зарегистрирован: нет журнала регистрации.")
+        return card
+    label = dict(EmployeeDocument.Kind.choices)[kind]
+    return form_page(request, EmployeeDocumentForm, f"{label} — {worker.full_name}", done,
+                     form_kwargs={"employee": worker, "kind": kind}, back=card, submit="Загрузить",
+                     subtitle="Сфотографируйте документ телефоном или выберите скан / файл. Он сохранится в карточке "
+                              "сотрудника на этом объекте." + (" На сайте по ссылке (демо) файл не сохраняется — "
+                                                               "загрузка работает в рабочей системе на сервере."
+                                                               if getattr(settings, "DEMO_MODE", False) else ""),
+                     extra=_staff_ctx(obj, worker))
+
+
+@login_required
+def staff_generate(request, pk, wid, what):
+    """Приказ о приёме или трудовой договор — тем же генератором, что и в «Документах»: на фирменном бланке,
+    с предпросмотром, PDF и Word. После создания документ зарегистрирован и лежит в карточке сотрудника."""
+    from company.models import Company
+    from docflow.models import CaseFile, Journal
+    from docflow.views import create_document
+    from objects import staffdocs
+    if what not in EmployeeDocument.GENERATED:
+        raise Http404
+    obj, worker = _worker(pk, wid)
+    company = Company.get()
+    card = reverse("object_staff_card", args=[obj.pk, worker.pk])
+    if what == "order":
+        kind, initial, title = "order", staffdocs.order_initial(worker, company.director), "Приказ о приёме на работу"
+        case = CaseFile.by_index("02-02")
+    else:
+        kind, initial, title = "universal", staffdocs.contract_initial(worker, company, company.director), \
+            "Трудовой договор"
+        case = CaseFile.by_index("02-01")
+    if case:
+        initial["case"] = case.pk
+
+    def prepare(doc):
+        if what == "contract":  # трудовой договор — номер по журналу договоров
+            doc.subtype = "Трудовой договор"
+            doc.journal = Journal.objects.filter(kind="contract", is_active=True).first()
+            doc.confidential = True
+            doc.save(update_fields=["subtype", "journal", "confidential"])
+
+    def after(doc):
+        EmployeeDocument.objects.create(employee=worker, kind=what, document=doc, doc_date=doc.doc_date,
+                                        title=title)
+        return card
+    return create_document(request, kind, title=f"{title} — {worker.full_name}",
+                           subtitle="Текст уже заполнен по данным сотрудника и объекта — проверьте и при необходимости "
+                                    "поправьте. Номер присвоится при создании, документ сразу попадёт в Единый журнал "
+                                    "и в карточку сотрудника.",
+                           back=card, initial=initial, prepare=prepare, after=after, extra=_staff_ctx(obj, worker))

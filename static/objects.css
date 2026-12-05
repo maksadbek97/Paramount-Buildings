@@ -381,3 +381,53 @@ a.st { text-decoration: none; }
   .ob-tiles .ob-tile[hidden] { display: none; }
   #obTable { display: none; }
 }
+
+/* ---------- Сотрудники объекта и их документы ---------- */
+.st-req { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
+.st-chip { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 99px; white-space: nowrap; }
+.st-chip.ok { background: var(--ok-bg); color: var(--ok); }
+.st-chip.no { background: var(--bad-bg); color: var(--bad); }
+.st-off td { opacity: .6; }
+.st-head { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 14px; }
+.st-av { width: 56px; height: 56px; font-size: 22px; }
+.st-who { flex: 1; min-width: 0; }
+.st-who h1 { font-size: 22px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.st-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 18px; margin: 12px 0 0; }
+.st-meta dt { font-size: 12px; color: var(--gray); }
+.st-meta dd { margin: 0; font-weight: 700; }
+.st-progress { display: flex; gap: 10px; align-items: center; padding: 12px 16px; border-radius: 12px; margin-bottom: 14px; font-size: 14px; }
+.st-progress.warn { background: var(--warn-bg); color: var(--warn); }
+.st-progress.ok { background: var(--ok-bg); color: var(--ok); }
+.st-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.st-slot.need { border-color: #F3C3BF; }
+.st-slot.has { border-color: #BDE5D3; }
+.st-slot > header h3 { flex: 1; }
+.st-doc { display: flex; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.st-thumb { width: 64px; height: 64px; border-radius: 10px; overflow: hidden; flex: none; background: var(--sky); display: grid; place-items: center; }
+.st-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.st-ext { font-weight: 800; font-size: 13px; color: var(--accent-ink); }
+.st-doc-b { min-width: 0; flex: 1; font-size: 14px; }
+.st-doc-a { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.st-slot-a { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.st-slot-a .btn { flex: 1 1 auto; justify-content: center; }
+@media (max-width: 640px) { .st-head { flex-wrap: wrap; } .st-act { width: 100%; } .st-slots { grid-template-columns: 1fr; } }
+
+/* Единый журнал: фильтры */
+.uj-filters { margin: 4px 0 12px; display: grid; gap: 10px; }
+.uj-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.uj-row input { flex: 1 1 260px; }
+.uj-row input, .uj-row select { height: 40px; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; font: inherit; background: #fff; }
+
+/* Окно просмотра файла */
+.fp-dialog { width: min(1000px, calc(100vw - 24px)); max-width: none; padding: 14px; }
+.fp-head { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; flex-wrap: wrap; }
+.fp-name { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-body { background: #F3F5F9; border-radius: 10px; min-height: 200px; display: grid; place-items: center; }
+.fp-body img { max-width: 100%; max-height: 78vh; display: block; }
+.fp-body iframe { width: 100%; height: 78vh; border: 0; border-radius: 10px; background: #fff; }
+.fp-none { padding: 30px; text-align: center; color: var(--gray); }
+@media (min-width: 900px) {
+  .uj-table th:nth-child(1), .uj-table td:nth-child(1) { width: 56px; }
+  .uj-table td:nth-child(5) { min-width: 260px; }
+  .uj-file a { display: flex; margin: 2px 0; white-space: nowrap; }
+}

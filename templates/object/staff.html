@@ -1,0 +1,27 @@
+{% extends "object/_base.html" %}{% load ui obj %}
+{% block tab %}
+<div class="tabhead">
+  <div><h2>Сотрудники объекта</h2><p class="muted">У каждого сотрудника — свой комплект документов: заявление, приказ, трудовой договор, мед. справка 075 и другие. Сканы и фото загружаются в карточку, приказ и договор создаются там же. У каждого объекта свои сотрудники.</p></div>
+  {% if not obj.is_closed %}<div class="tabhead-act"><a class="btn btn-primary" href="{% url 'object_new' obj.pk 'employee' %}">{% icon 'plus' 18 %}Добавить сотрудника</a></div>{% endif %}
+</div>
+<div class="kgrid">
+  <div class="k"><span class="kl">Работают</span><b class="kv">{{ active_n }}</b><span class="kh">сотрудников на объекте</span></div>
+  <div class="k"><span class="kl">Полный комплект</span><b class="kv ok">{{ complete_n }}</b><span class="kh">все обязательные документы</span></div>
+  <div class="k"><span class="kl">Не хватает документов</span><b class="kv {% if missing_n %}bad{% endif %}">{{ missing_n }}</b><span class="kh">{% if missing_n %}нужно дозагрузить{% else %}всё на месте{% endif %}</span></div>
+  <div class="k"><span class="kl">Документов</span><b class="kv">{{ docs_n }}</b><span class="kh">{% if expired_n %}<span class="bad">просрочено у {{ expired_n }}</span>{% else %}сканы, фото, приказы{% endif %}</span></div>
+</div>
+<section class="card flat">
+  <header><h3>Сотрудники и их документы</h3><span class="muted">{{ rows|length }}</span></header>
+  {% if rows %}<table class="otable st-table">
+    <thead><tr><th>Сотрудник</th><th>Должность</th><th>Принят</th><th>Обязательные документы</th><th></th></tr></thead>
+    <tbody>{% for r in rows %}{% with e=r.e %}<tr{% if e.status == 'fired' %} class="st-off"{% endif %}>
+      <td data-label="Сотрудник"><div class="on"><span class="av">{{ e.full_name|first }}</span><div><a class="doclink" href="{% url 'object_staff_card' obj.pk e.pk %}">{{ e.full_name }}</a>{% if e.status == 'fired' %}<small class="muted block">уволен</small>{% elif e.phone %}<small class="muted block">{{ e.phone }}</small>{% endif %}</div></div></td>
+      <td data-label="Должность">{{ e.position|default:"—" }}</td>
+      <td data-label="Принят" class="nowrap">{{ e.hired_at|date:"d.m.Y"|default:"—" }}</td>
+      <td data-label="Документы"><div class="st-req">{% for label, ok in r.req %}<span class="st-chip {% if ok %}ok{% else %}no{% endif %}" title="{{ label }}: {% if ok %}есть{% else %}нет{% endif %}">{% if ok %}✓{% else %}✗{% endif %} {{ label }}</span>{% endfor %}</div><small class="muted">{{ r.done }} из {{ r.req|length }}{% if r.expired %} · <span class="bad">есть просроченный документ</span>{% endif %}</small></td>
+      <td class="r"><a class="btn-dl" href="{% url 'object_staff_card' obj.pk e.pk %}">Открыть</a></td>
+    </tr>{% endwith %}{% endfor %}</tbody>
+  </table>
+  {% else %}<div class="empty-s ob-empty">На объекте пока нет сотрудников. Добавьте сотрудника — и в его карточке загрузите заявление, мед. справку 075, удостоверение, а приказ о приёме и трудовой договор создайте прямо там.{% if not obj.is_closed %}<br><a class="btn btn-primary" href="{% url 'object_new' obj.pk 'employee' %}">{% icon 'plus' 18 %}Добавить сотрудника</a>{% endif %}</div>{% endif %}
+</section>
+{% endblock %}

@@ -1,3 +1,5 @@
+from datetime import date
+
 from django.conf import settings
 from django.core.validators import RegexValidator
 from django.db import models
@@ -250,7 +252,6 @@ class SafetyRecord(models.Model):
 
     @property
     def expired(self):
-        from datetime import date
         return bool(self.valid_until and self.valid_until < date.today())
 
     @property
@@ -298,3 +299,126 @@ class ObjectMedia(models.Model):
     @property
     def is_video(self):
         return self.file.name.lower().rsplit(".", 1)[-1] in ("mp4", "mov", "webm")
+
+
+class SiteEmployee(models.Model):
+    """Сотрудник объекта. У каждого объекта свой список сотрудников и свои кадровые документы:
+    один и тот же человек на двух объектах — две отдельные карточки со своими документами."""
+
+    class Status(models.TextChoices):
+        ACTIVE = "active", "Работает"
+        FIRED = "fired", "Уволен"
+
+    construction_object = models.ForeignKey(ConstructionObject, verbose_name="Объект", on_delete=models.CASCADE,
+                                            related_name="site_staff")
+    full_name = models.CharField("ФИО", max_length=200)
+    iin = models.CharField("ИИН", max_length=12, blank=True,
+                           validators=[RegexValidator(r"^\d{12}$", "ИИН — 12 цифр.")])
+    position = models.CharField("Должность / профессия", max_length=120, blank=True,
+                                help_text="Например: каменщик, электрик, мастер участка")
+    phone = models.CharField("Телефон", max_length=30, blank=True)
+    hired_at = models.DateField("Дата приёма", null=True, blank=True)
+    salary = models.DecimalField("Оклад / ставка, ₸", max_digits=12, decimal_places=2, default=0)
+    status = models.CharField("Статус", max_length=10, choices=Status.choices, default=Status.ACTIVE)
+    note = models.CharField("Примечание", max_length=255, blank=True)
+    created_at = models.DateTimeField("Добавлен", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Сотрудник объекта"
+        verbose_name_plural = "Сотрудники объекта"
+        ordering = ["status", "full_name"]
+
+    def __str__(self):
+        return self.full_name
+
+    @property
+    def initials(self):
+        """Иванов Иван Иванович -> Иванов И. И."""
+        p = self.full_name.split()
+        return p[0] + (" " + " ".join(x[0] + "." for x in p[1:3]) if len(p) > 1 else "") if p else ""
+
+    def slots(self):
+        """Комплект документов: каждый вид — есть ли он, сами документы и можно ли создать его здесь."""
+        have = {}
+        for d in self.docs.all():
+            have.setdefault(d.kind, []).append(d)
+        out = []
+        for kind, label in EmployeeDocument.Kind.choices:
+            docs = have.get(kind, [])
+            required = kind in EmployeeDocument.REQUIRED
+            if docs or required or kind == "other":
+                out.append({"kind": kind, "label": label, "docs": docs, "required": required,
+                            "generate": kind in EmployeeDocument.GENERATED})
+        return out
+
+    @property
+    def missing(self):
+        have = {d.kind for d in self.docs.all()}
+        return [label for kind, label in EmployeeDocument.Kind.choices
+                if kind in EmployeeDocument.REQUIRED and kind not in have]
+
+
+class EmployeeDocument(models.Model):
+    """Документ сотрудника объекта: скан, фото или файл — или документ, созданный здесь же
+    (приказ о приёме, трудовой договор). Если документ зарегистрирован, он есть и в Едином журнале."""
+
+    class Kind(models.TextChoices):
+        APPLICATION = "application", "Заявление от работника"
+        ORDER = "order", "Приказ о приёме"
+        CONTRACT = "contract", "Трудовой договор"
+        MED075 = "med075", "Медицинская справка 075"
+        ID_CARD = "id_card", "Удостоверение личности"
+        DIPLOMA = "diploma", "Диплом / удостоверение по профессии"
+        SAFETY = "safety", "Инструктаж и допуск по охране труда"
+        OTHER = "other", "Другой документ"
+
+    REQUIRED = ("application", "order", "contract", "med075", "id_card")
+    GENERATED = ("order", "contract")  # можно создать прямо в карточке сотрудника на фирменном бланке
+
+    employee = models.ForeignKey(SiteEmployee, verbose_name="Сотрудник", on_delete=models.CASCADE,
+                                 related_name="docs")
+    kind = models.CharField("Вид документа", max_length=12, choices=Kind.choices, default=Kind.OTHER)
+    title = models.CharField("Название", max_length=200, blank=True,
+                             help_text="Необязательно. Например: справка 075/у от поликлиники № 4")
+    file = models.FileField("Файл (фото, скан, PDF, Word)", upload_to="staff/%Y/", blank=True)
+    doc_date = models.DateField("Дата документа", default=date.today)
+    valid_until = models.DateField("Действует до", null=True, blank=True,
+                                   help_text="Для мед. справки, удостоверения, допуска — система подсветит срок")
+    document = models.ForeignKey("docflow.Document", verbose_name="Документ в журнале", null=True, blank=True,
+                                 on_delete=models.SET_NULL, related_name="staff_docs")
+    uploaded_at = models.DateTimeField("Загружен", auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Документ сотрудника"
+        verbose_name_plural = "Документы сотрудников"
+        ordering = ["kind", "-doc_date", "-id"]
+
+    def __str__(self):
+        return self.title or self.get_kind_display()
+
+    @property
+    def main_file(self):
+        """Файл для просмотра и скачивания: загруженный или созданный документ (PDF)."""
+        if self.file:
+            return self.file
+        if self.document_id and self.document.file:
+            return self.document.file
+        return None
+
+    @property
+    def ext(self):
+        f = self.main_file
+        name = f.name if f else ""
+        return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+    @property
+    def is_image(self):
+        return self.ext in ("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp")
+
+    @property
+    def reg_number(self):
+        return self.document.number if self.document_id else ""
+
+    @property
+    def expired(self):
+        return bool(self.valid_until and self.valid_until < date.today())

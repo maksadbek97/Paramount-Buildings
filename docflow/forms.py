@@ -30,7 +30,8 @@ class DocumentForm(StaffMixin, forms.ModelForm):
               "due_date", "priority", "confidential", "case", "summary", "keywords", "file"]
     KIND_SETS = {
         "order": [
-            ("Приказ", "Только административные и организационные приказы, без кадровых.",
+            ("Приказ", "Административные, организационные и кадровые приказы. Приказ о приёме удобнее создавать в "
+             "карточке сотрудника объекта — текст заполнится сам.",
              ["subtype", "title", "doc_date", "construction_object", "summary"]),
             ("Исполнение", "Пункты приказа превращаются в поручения после регистрации.",
              ["author", "responsible", "due_date", "priority", "signer"]),

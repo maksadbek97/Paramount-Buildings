@@ -1,0 +1,50 @@
+{% extends "base.html" %}{% load ui %}
+{% block title %}{{ w.full_name }} · {{ obj.name }} · Paramount Buildings{% endblock %}
+{% block content %}
+<nav class="crumbs" aria-label="Навигация"><a href="{% url 'object_list' %}">Объекты</a><span>/</span><a href="{% url 'object_detail' obj.pk %}">{{ obj.name }}</a><span>/</span><a href="{{ back }}">Сотрудники</a><span>/</span><b>{{ w.full_name }}</b></nav>
+<section class="st-head card">
+  <span class="av st-av">{{ w.full_name|first }}</span>
+  <div class="st-who">
+    <h1>{{ w.full_name }}{% if w.status == 'fired' %} <span class="badge paused">Уволен</span>{% endif %}</h1>
+    <div class="muted">{{ w.position|default:"Должность не указана" }} · объект «{{ obj.name }}»</div>
+    <dl class="st-meta">
+      <div><dt>ИИН</dt><dd>{{ w.iin|default:"—" }}</dd></div>
+      <div><dt>Телефон</dt><dd>{% if w.phone %}<a href="tel:{{ w.phone }}">{{ w.phone }}</a>{% else %}—{% endif %}</dd></div>
+      <div><dt>Дата приёма</dt><dd>{{ w.hired_at|date:"d.m.Y"|default:"—" }}</dd></div>
+      <div><dt>Оклад</dt><dd>{% if w.salary %}{{ w.salary|money }} ₸{% else %}—{% endif %}</dd></div>
+    </dl>
+    {% if w.note %}<p class="muted small">{{ w.note }}</p>{% endif %}
+  </div>
+  <div class="st-act"><a class="btn btn-ghost" href="{% url 'object_staff_edit' obj.pk w.pk %}">{% icon 'edit' 17 %}<span>Изменить</span></a></div>
+</section>
+
+<div class="st-progress {% if missing %}warn{% else %}ok{% endif %}">
+  {% if missing %}{% icon 'flag' 18 %}<span><b>Комплект: {{ done_n }} из {{ req_n }}.</b> Не хватает: {{ missing|join:", " }}.</span>
+  {% else %}{% icon 'check' 18 %}<span><b>Комплект документов полный</b> — все {{ req_n }} обязательных документа на месте.</span>{% endif %}
+</div>
+
+<div class="st-slots">
+{% for s in slots %}
+  <section class="card st-slot{% if s.docs %} has{% elif s.required %} need{% endif %}">
+    <header><h3>{{ s.label }}</h3>{% if s.docs %}<span class="st-chip ok">✓ есть</span>{% elif s.required %}<span class="st-chip no">нужно</span>{% endif %}</header>
+    {% for d in s.docs %}{% with f=d.main_file %}
+    <div class="st-doc">
+      {% if f and d.is_image %}<a class="st-thumb" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}"><img src="{{ f.url }}" alt="{{ d }}" loading="lazy"></a>
+      {% else %}<span class="st-thumb st-ext">{{ d.ext|upper|default:"—" }}</span>{% endif %}
+      <div class="st-doc-b">
+        <b>{{ d }}</b>
+        <small class="muted block">от {{ d.doc_date|date:"d.m.Y" }}{% if d.valid_until %} · <span class="{% if d.expired %}bad{% endif %}">до {{ d.valid_until|date:"d.m.Y" }}{% if d.expired %} — просрочен{% endif %}</span>{% endif %}</small>
+        {% if d.reg_number %}<small class="block">Рег. № <a href="{% url 'docflow_detail' d.document_id %}"><b>{{ d.reg_number }}</b></a> · в Едином журнале</small>{% else %}<small class="muted block">не зарегистрирован</small>{% endif %}
+        {% if f %}<div class="st-doc-a"><a class="btn-dl" href="{{ f.url }}" data-preview data-name="{{ d }} — {{ w.full_name }}">{% icon 'eye' 15 %}Просмотр</a><a class="btn-dl" href="{{ f.url }}" download>{% icon 'download' 15 %}Скачать</a></div>{% endif %}
+      </div>
+    </div>
+    {% endwith %}{% endfor %}
+    <div class="st-slot-a">
+      {% if s.generate %}<a class="btn {% if s.docs %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'object_staff_generate' obj.pk w.pk s.kind %}">{% icon 'stamp' 17 %}Создать на бланке</a>{% endif %}
+      <a class="btn {% if s.generate or s.docs %}btn-ghost{% else %}btn-primary{% endif %}" href="{% url 'object_staff_upload' obj.pk w.pk s.kind %}">{% icon 'camera' 17 %}{% if s.docs %}Добавить ещё{% else %}Загрузить фото / скан{% endif %}</a>
+    </div>
+  </section>
+{% endfor %}
+</div>
+<p class="foot-note">Зарегистрированные документы получают номер по журналу и видны в разделе <a href="{% url 'docflow_register' %}">Документы → Единый журнал</a>; сами файлы остаются здесь, в карточке сотрудника.</p>
+{% endblock %}

@@ -316,6 +316,8 @@ class Command(BaseCommand):
                                 reason="Подписан договор субподряда")
         from docflow.demo import seed as seed_docflow
         seed_docflow()  # раздел «Документы»
+        from objects.staffdemo import seed as seed_staff
+        seed_staff()  # сотрудники объектов и их документы (после журналов «Документов»)
         from finance.demo import seed as seed_finance
         seed_finance(self.real_objects)  # раздел «Финансы»: финплан из таблицы компании
         self._activity_feed()

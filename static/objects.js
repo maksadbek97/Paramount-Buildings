@@ -213,3 +213,44 @@
     if (bad) { bad.focus({ preventScroll: true }); bad.closest('.field').scrollIntoView({ block: 'center' }); }
   }
 })();
+
+/* Просмотр файла в окне (сотрудники объекта, Единый журнал): фото — картинкой, PDF — в окне просмотра,
+   остальное (Word, Excel) — кнопкой «Скачать». Ссылка остаётся обычной: без JS файл просто откроется. */
+(function () {
+  'use strict';
+  var dlg;
+  function build() {
+    dlg = document.createElement('dialog');
+    dlg.className = 'ob-dialog fp-dialog';
+    dlg.setAttribute('aria-label', 'Просмотр файла');
+    dlg.innerHTML = '<div class="fp-head"><b class="fp-name"></b><a class="btn btn-ghost fp-dl" download>Скачать</a>' +
+      '<a class="btn btn-ghost fp-open" target="_blank" rel="noopener">Открыть отдельно</a>' +
+      '<button type="button" class="btn btn-ghost fp-x" aria-label="Закрыть">✕</button></div><div class="fp-body"></div>';
+    document.body.appendChild(dlg);
+    dlg.querySelector('.fp-x').addEventListener('click', function () { dlg.close(); });
+    dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+    dlg.addEventListener('close', function () { dlg.querySelector('.fp-body').innerHTML = ''; });
+  }
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest('a[data-preview]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var src = a.getAttribute('href') || '', ext = (src.split('?')[0].split('.').pop() || '').toLowerCase();
+    if (!dlg) build();
+    if (!dlg.showModal) return; // старый браузер — пусть откроется как обычная ссылка
+    e.preventDefault();
+    var body = dlg.querySelector('.fp-body'), name = a.getAttribute('data-name') || src.split('/').pop();
+    dlg.querySelector('.fp-name').textContent = name;
+    dlg.querySelector('.fp-dl').href = src;
+    dlg.querySelector('.fp-open').href = src;
+    if (/^(jpe?g|png|gif|webp|bmp|svg)$/.test(ext)) {
+      var img = document.createElement('img'); img.src = src; img.alt = name; body.appendChild(img);
+    } else if (ext === 'pdf') {
+      var fr = document.createElement('iframe'); fr.src = src; fr.title = name; body.appendChild(fr);
+    } else {
+      var p = document.createElement('p'); p.className = 'fp-none';
+      p.textContent = 'Этот файл (' + (ext.toUpperCase() || 'без расширения') + ') нельзя показать в окне — скачайте его и откройте на устройстве.';
+      body.appendChild(p);
+    }
+    dlg.showModal();
+  });
+})();

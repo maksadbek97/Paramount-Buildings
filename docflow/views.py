@@ -22,7 +22,8 @@ from . import blank_docx, forms, nomenclature, pdf, services
 from .models import (Approval, ArchiveRecord, CaseFile, DocEvent, DocTask, Document, DocumentFile, Journal, Seal,
                      SealUsage, Template)
 
-TABS = [("home", "Обзор", "docflow_home"), ("all", "Все документы", "docflow_all"),
+TABS = [("home", "Обзор", "docflow_home"), ("register", "Единый журнал", "docflow_register"),
+        ("all", "Все документы", "docflow_all"),
         ("orders", "Приказы", "docflow_orders"), ("letters", "Письма", "docflow_letters"),
         ("contracts", "Договоры", "docflow_contracts"), ("tasks", "Поручения", "docflow_tasks"),
         ("cases", "Номенклатура дел", "docflow_cases"), ("journals", "Журналы", "docflow_journals"),
@@ -170,7 +171,8 @@ def orders(request):
         r["tasks_done"] = sum(t.status == "done" for t in ts)
         r["pct"] = int(r["tasks_done"] * 100 / len(ts)) if ts else None
     return _list(request, "orders", rows, "Приказы",
-                 "Административные и организационные приказы. Кадровые приказы ведутся в отдельном модуле.",
+                 "Административные, организационные и кадровые приказы. Приказы о приёме по сотрудникам объекта — "
+                 "в объекте, вкладка «Сотрудники».",
                  "order", "Создать приказ", sub=None)
 
 
@@ -257,6 +259,38 @@ def journals(request):
         j.last = j.documents.exclude(number="").order_by("-reg_date", "-id").first()
         j.this_year = j.documents.filter(reg_date__year=year).count()
     return _page(request, "journals", "docflow/journals.html", {"journals": js})
+
+
+@login_required
+def unified_journal(request):
+    """Единый журнал регистрации: все приказы, письма, договоры и другие документы с рег. номером — в одном месте.
+    Файл может лежать где угодно (в карточке документа, в объекте, у сотрудника объекта) — отсюда его видно,
+    можно открыть и скачать."""
+    from objects.models import EmployeeDocument
+    docs = list(Document.objects.exclude(number="").select_related("journal", "case", "construction_object",
+                                                                    "responsible", "author")
+                .prefetch_related("files").order_by("-reg_date", "-id"))
+    people = {}
+    for e in EmployeeDocument.objects.filter(document__in=docs).select_related("employee"):
+        people[e.document_id] = e
+    rows = []
+    for i, d in enumerate(docs):
+        f = d.file or next((x.file for x in d.files.all() if x.file), None)
+        name = (f.name.rsplit("/", 1)[-1] if f else "")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        e = people.get(d.pk)
+        rows.append({"n": len(docs) - i, "d": d, "file": f, "ext": ext, "staff": e,
+                     "where": (reverse("object_staff_card", args=[e.employee.construction_object_id, e.employee_id])
+                               if e else ""),
+                     "kind": d.journal.kind if d.journal else "custom"})
+    journals = [(j.kind, j.name, sum(r["d"].journal_id == j.pk for r in rows))
+                for j in Journal.objects.exclude(kind="blank")]
+    objs = sorted({(r["d"].construction_object_id, str(r["d"].construction_object)) for r in rows
+                   if r["d"].construction_object_id}, key=lambda x: x[1])
+    years = sorted({r["d"].reg_date.year for r in rows if r["d"].reg_date}, reverse=True)
+    return _page(request, "register", "docflow/register.html", {
+        "rows": rows, "journals": [j for j in journals if j[2]], "objs": objs, "years": years,
+        "with_file": sum(1 for r in rows if r["file"]), "staff_n": sum(1 for r in rows if r["staff"])})
 
 
 @login_required
@@ -407,17 +441,27 @@ def _form(request, form_class, title, back, instance=None, subtitle="", submit="
 def new(request, kind):
     if kind not in KIND_TITLES:
         raise Http404
-    title, sub = KIND_TITLES[kind]
+    return create_document(request, kind)
 
-    def done(doc):
+
+def create_document(request, kind, *, title=None, subtitle=None, back=None, initial=None, prepare=None, after=None,
+                    extra=None):
+    """Форма нового документа и всё, что происходит после сохранения (номер, PDF и Word на бланке).
+    Ею пользуются и другие разделы: например, приказ о приёме и трудовой договор из карточки сотрудника
+    объекта — с заполненным текстом (initial), своей подготовкой (prepare) и возвратом (after)."""
+    title0, sub0 = KIND_TITLES[kind]
+
+    def build(doc):
         services.log(doc, "create", f"Создан: {doc.get_kind_display()}", request.user)
+        if prepare:
+            prepare(doc)
         if kind == "order":  # каждый приказ сразу получает номер по журналу приказов
             doc.stamp = stamp_from_post(request.POST)  # подпись и печать: что ставить при подписании и где
             doc.save(update_fields=["stamp"])
             services.register(doc, request.user)
         if kind == "universal":
             build_universal(doc, request)
-            return reverse("docflow_detail", args=[doc.pk])
+            return
         blank = order_blank() if kind == "order" and not doc.file else None
         if blank:
             build_order_files(doc, blank, services.employee_of(request.user), request.user)
@@ -427,11 +471,23 @@ def new(request, kind):
                                         author=services.employee_of(request.user))
         if doc.signer and not doc.approvals.exists():
             Approval.objects.create(document=doc, step=9, role="signer", employee=doc.signer)
-        return reverse("docflow_detail", args=[doc.pk])
-    extra = {"blank_data": blank_data(Company.get(), kind, request.user)} if kind in ("order", "universal") else None
-    return _form(request, forms.DocumentForm, title, reverse("docflow_home"), subtitle=sub,
+
+    def done(doc):
+        build(doc)
+        return (after(doc) if after else None) or reverse("docflow_detail", args=[doc.pk])
+
+    form_class = forms.DocumentForm
+    if initial:
+        class Prefilled(forms.DocumentForm):
+            def __init__(self, *a, **kw):
+                kw["initial"] = {**initial, **(kw.get("initial") or {})}
+                super().__init__(*a, **kw)
+        form_class = Prefilled
+    ctx = {"blank_data": blank_data(Company.get(), kind, request.user)} if kind in ("order", "universal") else {}
+    return _form(request, form_class, title or title0, back or reverse("docflow_home"), subtitle=subtitle or sub0,
                  submit="Зарегистрировать" if kind == "incoming" else "Создать",
-                 kwargs={"kind": kind, "executor": services.employee_of(request.user)}, success=done, extra=extra)
+                 kwargs={"kind": kind, "executor": services.employee_of(request.user)}, success=done,
+                 extra={**ctx, **(extra or {})})
 
 
 @login_required

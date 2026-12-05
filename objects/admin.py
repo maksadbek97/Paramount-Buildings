@@ -40,3 +40,20 @@ class SafetyRecordAdmin(admin.ModelAdmin):
 @admin.register(ObjectMedia)
 class ObjectMediaAdmin(admin.ModelAdmin):
     list_display = ("__str__", "construction_object", "category", "date")
+
+
+from .models import EmployeeDocument, SiteEmployee  # noqa: E402
+
+
+class EmployeeDocumentInline(admin.TabularInline):
+    model = EmployeeDocument
+    extra = 0
+    raw_id_fields = ("document",)
+
+
+@admin.register(SiteEmployee)
+class SiteEmployeeAdmin(admin.ModelAdmin):
+    list_display = ("full_name", "construction_object", "position", "hired_at", "status")
+    list_filter = ("status", "construction_object")
+    search_fields = ("full_name", "iin", "phone")
+    inlines = [EmployeeDocumentInline]

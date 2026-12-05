@@ -79,6 +79,12 @@ def object_pages():
         pages[f"{base}output/"] = f"{base}output/"
         for what in NEW:
             pages[f"{base}new/{what}/"] = f"{base}new/{what}/"
+    from objects.models import EmployeeDocument, SiteEmployee
+    for w in SiteEmployee.objects.all():  # сотрудники объекта: карточка, правка, загрузка и создание документов
+        base = f"/objects/{w.construction_object_id}/staff/{w.pk}/"
+        for sub in ["", "edit/"] + [f"upload/{k}/" for k in EmployeeDocument.Kind.values] + \
+                [f"create/{k}/" for k in EmployeeDocument.GENERATED]:
+            pages[base + sub] = base + sub
     for name, model in [("purchases", PurchaseRequest), ("reports", DailyReport), ("remarks", Remark),
                         ("contracts", WorkContract)]:
         for pk in model.objects.values_list("pk", flat=True):
@@ -98,7 +104,7 @@ def docflow_pages():
     from docflow.models import CaseFile, Document, Journal, Seal, Template
     from docflow.views import KIND_TITLES
     base = "/documents/"
-    pages = {base + u: base + u for u in ["", "all/", "orders/", "letters/", "letters/outgoing/",
+    pages = {base + u: base + u for u in ["", "register/", "all/", "orders/", "letters/", "letters/outgoing/",
                                           "letters/internal/", "contracts/", "tasks/", "tasks/new/", "cases/",
                                           "cases/new/", "journals/", "journals/new/", "templates/", "templates/new/",
                                           "seals/", "seals/new/", "archive/", "letter/"]}
