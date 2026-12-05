@@ -1,6 +1,8 @@
 """Действия с документами: переходы по статусам, регистрация, архив, история."""
 from datetime import date, timedelta
+from pathlib import Path
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
@@ -96,6 +98,36 @@ def seal_sample(seal=None):
         return seal
     return Seal.objects.filter(kind="seal", is_active=True).exclude(image="").order_by("-image_updated_at",
                                                                                        "-id").first()
+
+
+# Утверждённые образцы компании (PNG без фона) — стоят на бланке, пока в «Образцах подписи и печати»
+# не загружен свой файл. Подпись — только у её владельца.
+BUNDLED_DIR = Path(settings.BASE_DIR) / "static" / "img" / "blank"
+BUNDLED_SEAL = "seal.png"
+BUNDLED_SIGNS = {"Балтаев Нурбек": "signature.png"}
+
+
+def bundled_sign_file(employee):
+    """Имя файла утверждённой подписи сотрудника из static/img/blank или ""."""
+    name = (getattr(employee, "full_name", "") or "").strip()
+    return next((f for who, f in BUNDLED_SIGNS.items() if name.startswith(who)), "")
+
+
+def _bundled(name):
+    try:
+        return (BUNDLED_DIR / name).read_bytes() if name else None
+    except OSError:
+        return None
+
+
+def sign_png(employee, sample=None):
+    """PNG подписи: загруженный образец или утверждённый файл компании."""
+    return png_bytes(sample if sample is not None else signature_sample(employee)) or _bundled(bundled_sign_file(employee))
+
+
+def seal_png(sample=None):
+    """PNG печати: загруженный образец или утверждённая печать компании."""
+    return png_bytes(sample) or _bundled(BUNDLED_SEAL)
 
 
 def png_bytes(sample):

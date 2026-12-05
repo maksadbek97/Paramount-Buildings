@@ -8,7 +8,7 @@ import re
 import zipfile
 from xml.sax.saxutils import escape
 
-from .pdf import date_words
+from .pdf import date_words, mark_box
 
 TOKEN = re.compile(r"<w:p(?:\s[^>]*)?/>|<w:p[\s>]|</w:p>")
 TEXT_W = 9355 + 851  # ширина строки с учётом отрицательного отступа бланка (twips)
@@ -71,7 +71,7 @@ def _p(lines=("",), bold=False, size=24, jc=None, left=-851, first=None, tab_rig
 EMU = 6096  # одна точка листа при 150 dpi (914400 EMU в дюйме)
 PAGE_W = 1240
 # Центр и наибольший размер образцов, точки при 150 dpi — как в pdf.py (SEAL_BOX, SIGN_BOX)
-PLACES = {"seal": (88 + 330, 10, 250, 250), "sign": (PAGE_W - 88 - 445, 0, 300, 130)}
+PLACES = {"seal": (88 + 330, 10, 250, 250), "sign": (PAGE_W - 88 - 445, -10, 300, 200)}
 
 
 def _png_size(data):
@@ -80,17 +80,22 @@ def _png_size(data):
         return im.size
 
 
-def _anchor(key, rid, size, n):
-    """Образец (PNG) поверх текста: по горизонтали от края листа, по вертикали от строки подписи."""
-    cx, cy, max_w, max_h = PLACES[key]
+def _anchor(key, rid, size, n, box=None):
+    """Образец (PNG) поверх текста: по горизонтали от края листа, по вертикали от строки подписи.
+    box — место, выбранное в предпросмотре ([x, y, ширина, высота] от края листа): тогда и по вертикали от листа."""
+    if box:
+        cx, cy, max_w, max_h = box[0] + box[2] / 2, box[1] + box[3] / 2, box[2], box[3]
+    else:
+        cx, cy, max_w, max_h = PLACES[key]
     k = min(max_w / size[0], max_h / size[1])
     w, h = size[0] * k, size[1] * k
     x, y = int((cx - w / 2) * EMU), int((cy - h / 2) * EMU)
+    v_from = "page" if box else "paragraph"
     w, h = int(w * EMU), int(h * EMU)
     return (f'<w:r><w:drawing><wp:anchor distT="0" distB="0" distL="0" distR="0" simplePos="0" '
             f'relativeHeight="{251700000 + n}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="1">'
             f'<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>{x}</wp:posOffset>'
-            f'</wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>{y}</wp:posOffset></wp:positionV>'
+            f'</wp:positionH><wp:positionV relativeFrom="{v_from}"><wp:posOffset>{y}</wp:posOffset></wp:positionV>'
             f'<wp:extent cx="{w}" cy="{h}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapNone/>'
             f'<wp:docPr id="{9100 + n}" name="pb-{key}"/><wp:cNvGraphicFramePr/>'
             f'<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">'
@@ -119,7 +124,7 @@ def _blank_no(number):
             f'{_run(number)}</w:p>')
 
 
-def _rebuild(blank_bytes, build, images=None):
+def _rebuild(blank_bytes, build, images=None, boxes=None):
     """Пересобрать DOCX: build(paragraphs, marks) -> новое тело (без sectPr).
     images: {"sign": png, "seal": png} — образцы, marks: готовые вставки для строки подписи."""
     src = zipfile.ZipFile(io.BytesIO(blank_bytes))
@@ -133,7 +138,7 @@ def _rebuild(blank_bytes, build, images=None):
                                                 f'officeDocument/2006/relationships/image" Target="{target}"/>'
                                                 "</Relationships>")
         extra["word/" + target] = data
-        marks += _anchor(key, rid, _png_size(data), n)
+        marks += _anchor(key, rid, _png_size(data), n, mark_box(boxes, key))
     if extra and 'Extension="png"' not in types:
         i = types.index(">", types.index("<Types")) + 1
         types = types[:i] + '<Default Extension="png" ContentType="image/png"/>' + types[i:]
@@ -207,7 +212,8 @@ def _pt12(xml):
 
 
 def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraphs, signer_pos="", signer_name="",
-                attachments=(), executor="", executor_phone="", sign_png=None, seal_png=None, blank_number=""):
+                attachments=(), executor="", executor_phone="", sign_png=None, seal_png=None, blank_number="",
+                boxes=None):
     def build(paras, marks):
         keep = [_executor(x, executor, executor_phone, blank_number) for x in _anchored(paras)]
         # надпись «Исп.» привязана к абзацу под номером — ставим её туда же, как на бланке
@@ -222,11 +228,11 @@ def letter_docx(blank_bytes, *, number, date_text, addressee, subject, paragraph
         if blank_number and not any(re.search(r">\s*\d{4,}\s*<", x) for x in _anchored(paras)):
             out.append(_blank_no(blank_number))
         return "".join(out)
-    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png})
+    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes)
 
 
 def order_docx(blank_bytes, *, number, date_text, title, basis, points, signer_pos="", signer_name="",
-               sign_png=None, seal_png=None, blank_number=""):
+               sign_png=None, seal_png=None, blank_number="", boxes=None):
     def build(paras, marks):
         out = [_p(), _p("БҰЙРЫҚ\tПРИКАЗ", bold=True, tab_right=True), _number_date(number, date_text), _p()]
         out.append(_p(title.split("\n"), bold=True, left=-142))
@@ -239,4 +245,4 @@ def order_docx(blank_bytes, *, number, date_text, title, basis, points, signer_p
                                         marks)]
         out.append(_blank_no(blank_number))
         return "".join(out)
-    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png})
+    return _rebuild(blank_bytes, build, {"sign": sign_png, "seal": seal_png}, boxes)

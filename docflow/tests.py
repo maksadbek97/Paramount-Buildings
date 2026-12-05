@@ -408,7 +408,7 @@ class SamplesAndNumberingTests(TestCase):
         import io
 
         from django.core.files.uploadedfile import SimpleUploadedFile
-        from PIL import Image
+        from PIL import Image, ImageDraw
         img = Image.new("RGBA" if transparent else "RGB", (60, 30), (0, 0, 0, 0) if transparent else "white")
         img.paste((36, 74, 170, 255) if transparent else (36, 74, 170), (10, 10, 50, 20))
         buf = io.BytesIO()
@@ -482,3 +482,45 @@ class SamplesAndNumberingTests(TestCase):
         html = self.client.get(reverse("docflow_journal", args=[blank_j.pk])).content.decode()
         self.assertIn("000002", html)
         self.assertIn("1-ОД", html)
+
+
+class StampPlacementTests(TestCase):
+    """Подпись и печать: утверждённые образцы компании и места, выбранные в предпросмотре."""
+
+    def test_stamp_from_post_keeps_only_valid_boxes(self):
+        from .views import stamp_from_post
+        st = stamp_from_post({"marks": '{"seal": [100, 900, 250, 252], "sign": [1, 2], "x": [1, 2, 3, 4]}'})
+        self.assertEqual(st, {"sign": True, "seal": True, "boxes": {"seal": [100.0, 900.0, 250.0, 252.0]}})
+        self.assertEqual(stamp_from_post({"marks": "oops", "stamp_form": "1", "use_seal": "1"}),
+                         {"sign": False, "seal": True, "boxes": {}})
+
+    def test_bundled_samples_for_director_only(self):
+        from . import services
+        director = Employee.objects.create(full_name="Балтаев Нурбек Шарипжанұлы")
+        self.assertTrue(services.sign_png(director).startswith(b"\x89PNG"))
+        self.assertIsNone(services.sign_png(Employee.objects.create(full_name="Иванов Иван")))
+        self.assertTrue(services.seal_png().startswith(b"\x89PNG"))
+
+    def test_pdf_and_docx_put_seal_where_chosen(self):
+        import io
+        import zipfile
+        from pathlib import Path
+
+        from PIL import Image, ImageDraw
+
+        from . import blank_docx, pdf, services
+        company = Company.objects.create(name="ТОО «Paramount Buildings»", bin="210540017144")
+        seal = services.seal_png()
+        box = {"seal": [100, 200, 250, 250]}
+        self.assertTrue(pdf.order_pdf(company, "1", "01.12.2026", "Т", "", ["П"], "Директор", "Б", sign=False,
+                                      seal=True, seal_img=seal, boxes=box).startswith(b"%PDF"))
+        page = Image.new("RGB", (pdf.W, pdf.H), "white")  # лист PDF рисуется так же
+        pdf._sign_and_seal(page, ImageDraw.Draw(page), pdf.M, 1300, company, False, True, seal_img=seal, boxes=box)
+        blue = lambda box: any(b > r + 40 for r, g, b in page.crop(box).getdata())  # noqa: E731
+        self.assertTrue(blue((100, 200, 350, 450)))  # печать в выбранном квадрате
+        self.assertFalse(blue((pdf.M + 205, 1185, pdf.M + 455, 1435)))  # а не на обычном месте у строки подписи
+        blank = (Path(__file__).resolve().parent / "blanks" / "paramount-blank-prikaz.docx").read_bytes()
+        xml = zipfile.ZipFile(io.BytesIO(blank_docx.order_docx(blank, number="1", date_text="", title="Т", basis="",
+                                                               points=["П"], seal_png=seal, boxes=box))
+                              ).read("word/document.xml").decode()
+        self.assertIn('<wp:positionV relativeFrom="page"><wp:posOffset>', xml)

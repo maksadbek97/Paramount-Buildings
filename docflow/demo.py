@@ -133,8 +133,10 @@ def seed():
                                    location="Изъята, акт № 2 от 15.01.2026", access="Не используется",
                                    is_active=False),
     }
-    # Образцы для бланка (PNG с прозрачным фоном): в рабочей системе компания загружает свои
-    for key, data in (("seal", pdf.sample_seal_png(company)), ("sigB", pdf.sample_signature_png(0)),
+    # Образцы для бланка (PNG с прозрачным фоном): утверждённые печать компании и подпись директора,
+    # у остальных — примерный росчерк. В рабочей системе их можно заменить в «Образцах подписи и печати».
+    for key, data in (("seal", services.seal_png() or pdf.sample_seal_png(company)),
+                      ("sigB", services.sign_png(B) or pdf.sample_signature_png(0)),
                       ("sigA", pdf.sample_signature_png(1))):
         S[key].image.save(f"{key.lower()}.png", ContentFile(data), save=False)
         S[key].image_version, S[key].image_updated_at = 1, at(d(-9), 10, 0)

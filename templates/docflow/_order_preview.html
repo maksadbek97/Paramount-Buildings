@@ -1,8 +1,14 @@
 {% load ui %}<section class="form-card wide" id="pbOrder" hidden>
   <div class="fgroup solo"><div class="fgrid"><div class="field wide">
     <h3>Приказ на фирменном бланке</h3>
-    <p class="muted">{% if DEMO %}Приказ собран из того, что вы ввели, на бланке для приказа.{% else %}Так приказ будет выглядеть в PDF и Word.{% endif %} Номер приказа <b>{{ blank_data.number|default:"—" }}</b> и номер бланка <b>{{ blank_data.blank_number }}</b> присваиваются автоматически при создании (сейчас — предварительно). Подпись и печать встанут из «Образцов подписи и печати», когда приказ подпишут.</p>
+    <p class="muted">{% if DEMO %}Приказ собран из того, что вы ввели, на бланке для приказа.{% else %}Так приказ будет выглядеть в PDF и Word.{% endif %} Номер приказа <b>{{ blank_data.number|default:"—" }}</b> и номер бланка <b>{{ blank_data.blank_number }}</b> присваиваются автоматически при создании (сейчас — предварительно). Подпись и печать встанут, когда приказ подпишут, — туда, куда вы их поставите здесь.</p>
     <div class="errors" id="pbOrderErr" hidden></div>
+    <div class="pb-stampbar">
+      <label class="pb-chk"><input type="checkbox" id="pbUseSign" checked> {% icon 'pen' 18 %}Подпись</label>
+      <label class="pb-chk"><input type="checkbox" id="pbUseSeal" checked> {% icon 'stamp' 18 %}Печать</label>
+      <button type="button" class="btn btn-ghost" id="pbOrderReset">Вернуть на место</button>
+      <small class="muted">Перетащите печать и подпись на листе, потяните за уголок — размер. Текст правьте в форме выше — лист обновится сам.</small>
+    </div>
     <div class="df-paperwrap df-blankpv"><div class="df-a4 df-a4c"><canvas id="pbOrderCanvas" width="1240" height="1754" role="img" aria-label="Приказ на фирменном бланке"></canvas></div></div>
     <div class="df-done-grid">
       <a class="btn btn-primary" id="pbOrderPdf" href="#" download>{% icon 'download' 18 %}Скачать PDF</a>

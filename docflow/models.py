@@ -349,6 +349,8 @@ class Document(models.Model):
     file = models.FileField("Основной файл", upload_to="docflow/%Y/", blank=True)
     template = models.ForeignKey(Template, verbose_name="Шаблон", null=True, blank=True, on_delete=models.SET_NULL,
                                  related_name="documents")
+    # Подпись и печать на бланке: что ставить и где (точки листа A4 при 150 dpi) — выбрано в предпросмотре
+    stamp = models.JSONField("Подпись и печать на бланке", default=dict, blank=True)
     # Письма
     sender_number = models.CharField("Номер отправителя", max_length=50, blank=True)
     channel = models.CharField("Канал", max_length=9, choices=Channel.choices, blank=True)

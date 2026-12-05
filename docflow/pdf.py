@@ -176,7 +176,19 @@ def _open_png(src):
 
 # Где на листе стоят образцы (центр и наибольший размер, точки при 150 dpi) — так же в blank.js и blank_docx.py
 SEAL_BOX = (330, 10, 250, 250)      # от левого поля и строки подписи
-SIGN_BOX = (-445, 0, 300, 130)      # от правого края текста и строки подписи
+SIGN_BOX = (-445, -10, 300, 200)    # от правого края текста и строки подписи
+
+
+def mark_box(boxes, key):
+    """Место образца, выбранное в предпросмотре: [x, y, ширина, высота] в точках листа или None."""
+    b = (boxes or {}).get(key) if isinstance(boxes, dict) else None
+    try:
+        x, y, w, h = (float(v) for v in b)
+    except (TypeError, ValueError):
+        return None
+    if not (10 <= w <= W and 10 <= h <= H):
+        return None
+    return max(-w / 2, min(W - w / 2, x)), max(-h / 2, min(H - h / 2, y)), w, h
 
 
 def _paste_fit(img, mark, cx, cy, max_w, max_h):
@@ -185,20 +197,23 @@ def _paste_fit(img, mark, cx, cy, max_w, max_h):
     img.paste(mark, (int(cx - mark.width / 2), int(cy - mark.height / 2)), mark)
 
 
-def _sign_and_seal(img, d, x_seal, y, company, sign, seal, sign_img=None, seal_img=None):
-    """Подпись и печать в своих местах: загруженный образец (PNG) или, если его нет, условный рисунок."""
+def _sign_and_seal(img, d, x_seal, y, company, sign, seal, sign_img=None, seal_img=None, boxes=None):
+    """Подпись и печать: там, куда их поставили в предпросмотре, иначе в своих местах у строки подписи.
+    Загруженный образец (PNG) или, если его нет, условный рисунок."""
     if seal:
-        mark = _open_png(seal_img)
+        mark, b = _open_png(seal_img), mark_box(boxes, "seal")
+        cx, cy = (b[0] + b[2] / 2, b[1] + b[3] / 2) if b else (x_seal + SEAL_BOX[0], y + SEAL_BOX[1])
         if mark:
-            _paste_fit(img, mark, x_seal + SEAL_BOX[0], y + SEAL_BOX[1], SEAL_BOX[2], SEAL_BOX[3])
+            _paste_fit(img, mark, cx, cy, *(b[2:] if b else SEAL_BOX[2:]))
         else:
-            _seal(img, x_seal + SEAL_BOX[0], y + SEAL_BOX[1], company)
+            _seal(img, cx, cy, company)
     if sign:
-        mark = _open_png(sign_img)
+        mark, b = _open_png(sign_img), mark_box(boxes, "sign")
+        cx, cy = (b[0] + b[2] / 2, b[1] + b[3] / 2) if b else (W - M + SIGN_BOX[0], y + SIGN_BOX[1])
         if mark:
-            _paste_fit(img, mark, W - M + SIGN_BOX[0], y + SIGN_BOX[1], SIGN_BOX[2], SIGN_BOX[3])
+            _paste_fit(img, mark, cx, cy, *(b[2:] if b else SIGN_BOX[2:]))
         else:
-            _signature(d, W - M - 560, y + 6)
+            _signature(d, cx - 115, cy + 6)
 
 
 def sample_seal_png(company):
@@ -315,7 +330,7 @@ SUBJECT_TOP = 150  # от строки номера до темы письма (
 
 def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signer_pos="", signer_name="",
                sign=False, seal=False, attachments=(), executor="", executor_phone="", sign_img=None, seal_img=None,
-               blank_number=""):
+               blank_number="", boxes=None):
     """Исходящее письмо на фирменном бланке Paramount (как «бланк для ПИСЬМА»)."""
     img = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(img)
@@ -342,7 +357,7 @@ def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signe
     y = max(y + 50, H - 450)
     d.text((M, y), signer_pos, font=font(PT, True), fill=INK)
     d.text((W - M, y), signer_name, font=font(PT, True), fill=INK, anchor="ra")
-    _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img)
+    _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img, boxes)
     _executor(d, executor, executor_phone)
     _blank_number(d, blank_number)
     _blank_note(d, "Изображение подписи и печати не является ЭЦП" if (sign or seal) else "")
@@ -350,7 +365,7 @@ def letter_pdf(company, number, date_text, addressee, subject, paragraphs, signe
 
 
 def order_pdf(company, number, date_text, title, basis, points, signer_pos, signer_name, sign=True, seal=False,
-              sign_img=None, seal_img=None, blank_number=""):
+              sign_img=None, seal_img=None, blank_number="", boxes=None):
     """Приказ на фирменном бланке Paramount (как «бланк для ПРИКАЗА»): БҰЙРЫҚ — ПРИКАЗ."""
     img = Image.new("RGB", (W, H), "white")
     d = ImageDraw.Draw(img)
@@ -367,7 +382,7 @@ def order_pdf(company, number, date_text, title, basis, points, signer_pos, sign
     y = max(y + 60, H - 430)
     d.text((M + 60, y), signer_pos, font=font(PT, True), fill=INK)
     d.text((W - M, y), signer_name, font=font(PT, True), fill=INK, anchor="ra")
-    _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img)
+    _sign_and_seal(img, d, M, y, company, sign, seal, sign_img, seal_img, boxes)
     _blank_number(d, blank_number)
     _blank_note(d, "Изображение подписи и печати не является ЭЦП" if (sign or seal) else "")
     return _save(img)
